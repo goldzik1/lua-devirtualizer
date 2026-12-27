@@ -1,0 +1,47 @@
+name: Something was not recovered correctly
+description: A script failed, has gaps, or the result behaves differently
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please do not attach, paste or link a protected script or its recovered source, unless you wrote it yourself. The details below are usually enough.
+  - type: input
+    id: version
+    attributes:
+      label: Version in the header of the script
+      placeholder: v14.6, or none
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host of the script
+      options:
+        - Roblox
+        - FiveM
+        - LuaJIT
+        - plain Lua
+        - not sure
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: What the tool printed
+      description: The line that the tool printed for the script, and the fields error, stack and failures of the report (--report). Remove paths that contain your user name, and web addresses, keys and other texts that come from the script.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Operating system and version of Node.js
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Rights
+      options:
+        - label: I own this script or may analyse it, and I have posted nothing here that belongs to somebody else.
+          required: true

@@ -1,0 +1,28 @@
+name: Something here belongs to me
+description: For rights holders who want something removed from this repository
+title: "Rights: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. If you prefer to write in private, use "Report a vulnerability" on the Security page of this repository, only the maintainer reads that.
+  - type: input
+    id: where
+    attributes:
+      label: Where is it?
+      description: Link to the file and the lines
+    validations:
+      required: true
+  - type: textarea
+    id: work
+    attributes:
+      label: What is it, and where was it published first?
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: What should happen?
+      placeholder: Remove it, or name the author
+    validations:
+      required: true

@@ -1,0 +1,204 @@
+# Lua devirtualizer
+
+[![test](https://github.com/goldzik1/lua-devirtualizer/actions/workflows/test.yml/badge.svg)](https://github.com/goldzik1/lua-devirtualizer/actions/workflows/test.yml)
+
+Some Lua scripts carry their own virtual machine: the program is bytecode for it, so reading the file does not tell you what it does. This tool reads such a script and shows
+
+- what it reaches outside of itself: web requests, files, commands, code it loads later ([`--inspect`](#check-a-script-before-you-run-it))
+- its source in readable form ([recovery](#get-your-own-source-back))
+
+It is made for server owners who want to know what a script does before they run it, for authors who lost the source of their own script, and for research on partial evaluation.
+
+- Pure JavaScript without dependencies. It needs Node.js 20 or newer.
+- Nothing to configure. There are no opcode tables and no settings per build, because the tool evaluates the interpreter that comes with the script.
+- Reads scripts made with Luraph, up to v15.2, for Roblox (Luau), FiveM (CfxLua), LuaJIT and plain Lua 5.1, 5.3 and 5.4.
+
+Use it only on scripts you own or may analyse, see [permitted use](#permitted-use). The source is public, but the licence does not cover commercial use, see [licence](#licence).
+
+## Permitted use
+
+Use this tool only on scripts that are yours, or that you have permission or a legal right to analyse. It is meant for
+
+- finding out what a script does before you run it on your server or in your game
+- getting back the source of your own script
+- fixing errors in a script you acquired lawfully, where the law allows that
+- research
+
+Scripts belong to their authors. Do not use this tool to publish, sell or reuse other people's scripts, or to get around their licence checks.
+
+Checks that an author wrote into the program, for example for a licence, are part of it and stay in the result. What the result leaves out is the virtual machine, the stage that unpacks and starts the program, the code the protector added, such as tests of the host it runs in, and statements without any effect. Strings that the author encrypted with a function of the script itself are written as text where the tool recognises that function, and it goes when nothing else uses it. With `--keep-protection` the code the protector added and these strings stay as they are. The tool never asks a server for a key, and code that needs such a key stays encrypted.
+
+This repository contains no scripts of other people, neither protected nor recovered ones. The tests generate their protected scripts, and the two readable ones in `test/names/handwritten` were written for this project.
+
+You are responsible for how you use the tool, for following the law of your country, and for keeping to the terms you have agreed to. The software comes without any warranty. As far as the law allows, the author is not liable for damage that comes from using it; the exact wording is in the [LICENSE](LICENSE).
+
+This is an independent project. It is not affiliated with or endorsed by Luraph, Roblox or Cfx.re (FiveM). These names only say which scripts the tool can read, and they belong to their owners.
+
+If something in this repository is yours and should not be here, please use the [form for rights holders](https://github.com/goldzik1/lua-devirtualizer/issues/new?template=rights.yml) or write [in private](https://github.com/goldzik1/lua-devirtualizer/security/advisories/new). It will be looked at and, if you are right, removed.
+
+## Check a script before you run it
+
+```
+node deob.js resources/ --inspect
+```
+
+This writes no source. It lists the places that deserve a look, for a single script or a whole folder, and it also reads scripts without protection:
+
+```
+ok          hud.lua     0.2 s  Luraph for FiveM: 2 functions, 6 lines
+  found nothing that reaches outside; names can be built at run time, so this is no proof
+ok          shop.lua    0.2 s  Luraph for FiveM: 4 functions, 21 lines
+  loads code         line 17     assert(load(body))()
+  web request        line 15     PerformHttpRequest("https://updates.example/shop.lua", function(statusCode, body)
+  address            line 15     https://updates.example/shop.lua
+2 of 2 scripts inspected completely (0.5 s)
+```
+
+Such a list is no verdict. A shop needs web requests and files, and a script can build names and addresses while it runs. It tells you where to look and what to ask the author. [docs/command-line.md](docs/command-line.md#inspection) says what is searched for.
+
+## Get your own source back
+
+Compilation drops the names of local variables, so the tool guesses them from the way values are used. The author of this example had called four of them `COINS_PER_MINUTE`, `WEEKEND_BONUS`, `joinedAt` and `coinsFor`:
+
+```lua
+local Players = game:GetService("Players")
+
+local multiplier = 5
+local factor = 2
+local timestampByUserId = {}
+
+local function getMinutes(elapsed)
+	local minutes = math.floor(elapsed / 60) * multiplier
+	local dateText = os.date("!%A")
+	if dateText == "Saturday" or dateText == "Sunday" then
+		minutes *= factor
+	end
+	return minutes
+end
+
+local function onPlayerAdded(player)
+	timestampByUserId[player.UserId] = os.time()
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+
+	local coinsIntValue = Instance.new("IntValue")
+	coinsIntValue.Name = "Coins"
+	coinsIntValue.Parent = leaderstats
+
+	leaderstats.Parent = player
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+while true do
+	task.wait(60)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local lastTime = timestampByUserId[player.UserId]
+		if lastTime then
+			player.leaderstats.Coins.Value = getMinutes(os.time() - lastTime)
+		end
+	end
+end
+```
+
+The script was written for this page and protected with the generator of the tests (`test/vmgen`).
+
+## Usage
+
+Install a current version of [Node.js](https://nodejs.org/) (20 is the oldest that works), then get the tool. There is nothing else to install:
+
+```
+git clone https://github.com/goldzik1/lua-devirtualizer.git
+cd lua-devirtualizer
+node deob.js --help
+```
+
+Then, for example:
+
+```
+node deob.js protected.lua -o readable.lua
+node deob.js folder/ -o results/ --jobs 4 --report results.json
+node deob.js protected.lua --verify
+node deob.js folder/ --inspect
+```
+
+On Windows you can also drop files onto `deob.cmd`. Without `--out` the result is written beside the script as `<name>.deob.lua`.
+
+Every script gets one line that says how it went: `ok`, `incomplete`, `no VM` (packed without a virtual machine) or `FAILED` with the reason. Scripts of other protectors, such as IronBrew or MoonSec, are refused with a message. A function that could not be recovered completely stays in the output, and each gap is marked with `error("devirtualizer: ...")`, so a result labelled `ok` has no gaps. With `--verify` the original and the result also run in the same mock host, and the line says whether they did the same.
+
+[docs/command-line.md](docs/command-line.md) explains all options, the exit codes, the JSON report and how to call the tool from your own code.
+
+## Safety
+
+To find the program in a protected script, this tool has to run a part of it: the loader and what comes before the program. `--verify` runs the whole script. So the tool runs code of somebody you may not trust.
+
+This code runs in the Lua runtime of this project. There no file exists, no command runs and no request is sent; a mock host makes up the answers. In case the runtime has a hole, all of this happens in a separate process with restricted rights. The process can read the code of this tool and nothing else, it cannot write files or start programs, and it gets only a few of your environment variables, such as `LD_LIBRARY_PATH` or, on Windows, `PATH` and `USERNAME`. Before it touches the script, it tries out whether these limits work. If they do not, the script is not run, unless you ask for it with [`--no-sandbox`](docs/command-line.md#restricted-processes).
+
+What this does not cover:
+
+- The restrictions are the [permission model](https://nodejs.org/api/permissions.html) of Node.js. That is no virtual machine, and its documentation says that malicious code can get around it. Old versions have known holes, so use a current one.
+- Node.js denies the network from version 25 on. In older versions the tool only takes away the JavaScript functions that lead to it.
+- In all versions so far, Node.js looks for a module before it checks whether the process may read it. So code that got out of the runtime can find out whether a file exists. On Windows it can also ask for a path such as `\\server\share\x`: Windows then connects to that server and may try to sign in there, and the path can carry data to it.
+- A script can keep a processor busy until the time limit (`--timeout`) and fill several GB of memory.
+- A recovered script is still the code of its author. That you can read it now does not make it safe to run.
+
+If you have a reason to fear a script, use the tool in a virtual machine that contains nothing of value.
+
+## Results
+
+Measured on 23 December 2026 with 447 sample scripts that are publicly available. They were only used to test the tool, and neither they nor their results are part of this repository.
+
+| Version | Scripts | Every function readable | Functions | Same behaviour |
+|---|---|---|---|---|
+| v15.0 to v15.2 | 84 | 72 | 8744 of 8749 | 72 of 72 |
+| v14.0 to v14.9 | 294 | 293 | 30759 of 30759 | 289 of 291 |
+| v1 to v13 | 69 | 68 | 5911 of 5911 | 64 of 67 |
+| total | 447 | 433 | 45414 of 45419 | 425 of 430 |
+
+"Same behaviour" means that the original and the result did the same calls, assignments and output in a mock host. A run only covers the code it reaches, so this is a strong test and not a proof. Scripts that failed as a whole are not in the count of functions. Eight of the 14 incomplete scripts are damaged, empty or not made with Luraph; two need a key from a server and stay encrypted; two are copies of one script that only starts on a certain day and stay encrypted as well; two have gaps, in 5 functions together.
+
+The median time per script was 1.4 s, the longest 212 s (i9-12900KF, 32 GB of memory, up to 14 scripts at the same time). 169 more scripts (v13.8 to v14.7) were put aside during development and run once at the end: 157 of them came out complete. Expect about that for a script nobody has tried yet.
+
+## How it works
+
+A script of this kind contains an interpreter and a program for it. Nobody knows in advance what instruction 173 of a given build does, but the interpreter does. So the tool runs the interpreter with the program as a known value and everything else as unknown. Every step that depends only on known values is carried out, every other step is written down. What gets written down is the program without the interpreter. This is known as partial evaluation, or the first Futamura projection.
+
+1. `lib/lang` parses the script. One parser covers Lua 5.1 to 5.4, LuaJIT, Luau and CfxLua.
+2. `lib/rt` is a Lua runtime in JavaScript whose closures can be inspected. It runs the loader up to the closure that starts the program.
+3. `lib/vm/pe` evaluates the interpreter loop for every function. The result is a control flow graph of ordinary operations.
+4. `lib/dec` turns the graphs into structured source: loops, conditions, expressions, locals, method calls, table constructors. Then it chooses names from the way values are used.
+5. `lib/lang/printer.js` prints the source in the dialect of the host, and `lib/inspect.js` searches it for what reaches outside.
+
+[DESIGN.md](DESIGN.md) describes the intermediate representation and the evaluator.
+
+## Limits
+
+- Names of local variables and comments are not stored in a protected script. The names in the output are guesses.
+- Functions encrypted with a key that only exists at run time (`LPH_ENCFUNC` with a key from a server or from the user) stay encrypted. The output shows them as `LPH_ENCFUNC(key, "<N encrypted bytes>")`.
+- Some scripts only start on a certain date or with the answer of a server, because the key of their program depends on it. The tool does not look for such a key: the program stays encrypted, and the head of the output says what the script asked for. A request is never sent.
+- Some authors check the line numbers of their own code, or that it is still protected. The recovered script still contains these checks, so it can stop at them.
+- Large scripts need time and memory. The largest samples (v14.9, 2.4 MB) took up to 3.5 minutes and between 3 and 5 GB.
+- The mock host is not a game, and it makes up its answers. For `--verify` it also fills in settings that a script expects from its user, because otherwise there would be little to compare. This does not change the result, which still asks for them. A script that waits for a real server or a certain player stops there, and only what it did up to that point is compared.
+
+## Tests
+
+```
+npm test
+```
+
+The tests need no scripts from outside. `test/vmgen` compiles known sources for a randomised interpreter, so the expected behaviour of every result is known. [CONTRIBUTING.md](CONTRIBUTING.md) says what a change needs.
+
+## Credits
+
+- [Deobfuscator-Luraph-V15](https://github.com/caomod2077/Deobfuscator-Luraph-V15) (MIT) published how Roblox computes `Path2D` curves in single precision, and the generator behind `Random`. `lib/vm/engine.js` is based on that work.
+- Some functions of the Lua libraries are translated from [Luau](https://github.com/luau-lang/luau) and [Lua](https://www.lua.org/) (both MIT).
+- `lib/verify/roblox/api.json` lists the names of classes, members and enums from the API dump of the Roblox engine.
+- Written with the help of [Claude](https://claude.com/claude-code).
+
+The licences of the first two are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). `api.json` contains only names, types and enum numbers, no text of the Roblox documentation.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share this tool for any noncommercial purpose. Commercial use is not covered by this licence.
+
+The source is public, but this is not an open source licence, because it restricts commercial use.

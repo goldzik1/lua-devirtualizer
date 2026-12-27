@@ -1,0 +1,13 @@
+name: Question or suggestion
+description: Something that is neither a mistake nor a matter of rights
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Please do not post scripts of other people or links to them. Questions about how to get around a licence check, a key system or a ban will not be answered.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know or change?
+    validations:
+      required: true

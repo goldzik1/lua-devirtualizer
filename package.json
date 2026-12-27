@@ -1,0 +1,38 @@
+{
+  "name": "lua-devirtualizer",
+  "version": "0.1.0",
+  "description": "Shows what a Lua script does when its code runs on an embedded virtual machine: what it reaches outside of itself, and its source in readable form",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goldzik1/lua-devirtualizer.git"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "deob": "deob.js"
+  },
+  "main": "lib/pipeline.js",
+  "files": [
+    "deob.js",
+    "deob.cmd",
+    "docs/",
+    "lib/",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "scripts": {
+    "test": "node test/run.js"
+  },
+  "keywords": [
+    "lua",
+    "luau",
+    "luajit",
+    "partial-evaluation",
+    "devirtualizer",
+    "decompiler",
+    "program-analysis",
+    "security-audit"
+  ]
+}

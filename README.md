@@ -184,14 +184,13 @@ The median time per script was 1.2 s, the longest 202 s (i9-12900KF, 32 GB of me
 ## How it works
 
 ```mermaid
-%%{init: {"flowchart": {"rankSpacing": 28, "nodeSpacing": 40}}}%%
-flowchart TB
-  file["the script"] --> loader["its loader runs in a<br>Lua runtime of our own"]
-  loader --> evaluator["its interpreter is evaluated:<br>only the program is left"]
-  evaluator --> decompiler["decompiler,<br>clean-up, names"]
+flowchart LR
+  file["the script"] --> loader["its loader runs in a Lua runtime of our own"]
+  loader --> evaluator["its interpreter is evaluated: only the program is left"]
+  evaluator --> decompiler["decompiler, clean-up, names"]
   decompiler --> result["readable source"]
-  result --> list["what it reaches<br>outside of itself"]
-  file -.- compare{{"--verify: do both<br>do the same?"}}
+  result --> list["what it reaches outside of itself"]
+  file -.- compare{{"--verify: do both do the same?"}}
   compare -.- result
 ```
 

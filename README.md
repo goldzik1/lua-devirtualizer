@@ -184,14 +184,15 @@ The median time per script was 1.2 s, the longest 202 s (i9-12900KF, 32 GB of me
 ## How it works
 
 ```mermaid
-flowchart LR
-  file["the script"] --> loader["its loader runs in<br>a Lua runtime of our own"]
+%%{init: {"flowchart": {"rankSpacing": 28, "nodeSpacing": 40}}}%%
+flowchart TB
+  file["the script"] --> loader["its loader runs in a<br>Lua runtime of our own"]
   loader --> evaluator["its interpreter is evaluated:<br>only the program is left"]
   evaluator --> decompiler["decompiler,<br>clean-up, names"]
   decompiler --> result["readable source"]
   result --> list["what it reaches<br>outside of itself"]
-  file -.-> compare{{"--verify: do both<br>do the same?"}}
-  result -.-> compare
+  file -.- compare{{"--verify: do both<br>do the same?"}}
+  compare -.- result
 ```
 
 A script of this kind contains an interpreter and a program for it. Nobody knows in advance what instruction 173 of a given build does, but the interpreter does. So the tool runs the interpreter with the program as a known value and everything else as unknown. Every step that depends only on known values is carried out, every other step is written down. What gets written down is the program without the interpreter. This is known as partial evaluation, or the first Futamura projection.

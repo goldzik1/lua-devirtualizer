@@ -48,8 +48,8 @@ suite.test('all features of the generator occur', () => {
   }
 });
 
-programs.forEach(({ name, source, hosts }, i) => {
-  if (hosts && !hosts.includes(HOST)) return;
+programs.forEach(({ name, source, hosts, styles }, i) => {
+  if (!hosts.includes(HOST) || (styles && !styles.includes('classic'))) return;
   for (const seed of SEEDS[i % 2]) {
     if (!NEEDS_TEXT.has(name)) check(`${name}, seed ${seed}`, source, seed);
     else {
@@ -85,6 +85,13 @@ for (const name of ['closing', 'closures', 'functions', 'generic-for', 'main-var
   for (const features of OLDEST) check(`${name}, ${JSON.stringify(features)}`, source, 1, features);
 }
 
+// a loader of v13 or v14 has 38 parameters, and somebody may protect it once more with an older version
+const MANY = Array.from({ length: 40 }, (_, i) => i + 1), WIDE = `
+  local function wide(${MANY.map(n => `p${n}`).join(', ')}) return p1 + p24, p25, p26 .. p40 end
+  local function open(${MANY.map(n => `p${n}`).join(', ')}, ...) return p40, select("#", ...), ... end
+  print(wide(${MANY.join(', ')})) print(open(${MANY.join(', ')}, nil, 41, nil))`;
+for (const features of [{}, ...OLDEST]) check(`functions with 40 parameters, ${JSON.stringify(features)}`, WIDE, 1, features);
+
 suite.test('a script without a single jump is recognised', () => { recovered('print("hello")', 1, { dispatch: 'handlers' }); });
 
 // 1.0 of Lua 5.4 has no form in the IR: that is one gap, wherever the interpreter has its handlers
@@ -95,6 +102,19 @@ for (const dispatch of ['chain', 'handlers']) {
     if (Object.keys(fns).length !== 3 || open.length > 1 || open.some(f => f.id === main)) throw new Error(JSON.stringify(open.map(f => f.failures)));
   });
 }
+
+// Those of v1 - v12 fill the list of upvalues before they make the closure. One that does it afterwards is a case for the general evaluator.
+suite.test('a closure that gets its upvalues later', () => {
+  const source = 'local a, b = 1, 2 local function f() return a + b end a = 5 print(f())';
+  const text = generate(source, { style: 'classic', host: HOST, seed: 1, features: { minify: false, upvalues: 'cells', dispatch: 'chain', registers: 'plain' } });
+  const filled = /(\n *\w+ = \w+)(\n *for \w+ = 1, \w+\[\d+\] do\n *local \w+ = \w+\[\w+\]\n[\s\S]*?)(\n *\w+\[\w+\] = \w+\(\w+, \w+, \w+\))(?=\nelseif)/;
+  if (!filled.test(text)) throw new Error('the generator makes closures in another way now');
+  fs.writeFileSync(file, text.replace(filled, '$1$3$2'), 'latin1');
+  const { main, fns } = records.exportProgram(load(file)), msg = fns[main].failures.map(f => f.msg).join();
+  if (msg !== 'a closure gets upvalues after it was made') throw new Error(`failures: ${msg}`);
+  const wanted = runSource(source), got = runProgram(exportProgram(file));
+  if (!same(wanted, got)) throw new Error(firstDifference(wanted, got));
+});
 
 // the interpreters of v7 - v12 join the operands of one CONCAT from the left, the generator does it from the right
 suite.test('a .. b .. c without parentheses', () => {
@@ -108,6 +128,22 @@ suite.test('a .. b .. c without parentheses', () => {
     if (!/\((\w+) \.\. "-" \.\. (\w+) \.\. (\w+), \(\1 \.\. \2\) \.\. \3\)/.test(got)) throw new Error(got);
   }
 });
+
+// an interpreter that was in a virtual machine itself comes back with other loops than its author wrote
+const DISPATCH = /if (\w+) then break end(\s+end)/, LIST = /for (\w+) = 1, (\w+\[\d+\]) do([^]*?)end(\s+\w+\[#\w+ \+ 1\])/;
+for (const [name, loop] of [
+  ['while', 'local round, last = 1, $2 + 0 while true do if round > last then break end local $1 = round$3 round = round + 1 end$4'],
+  ['repeat', 'local round, last = 1, $2 + 0 if round <= last then repeat local $1 = round$3 round = round + 1 until round > last end$4'],
+]) {
+  suite.test(`a decompiled interpreter: continue and ${name}`, () => {
+    const text = generate(CAPTURED, { style: 'classic', host: HOST, seed: 1, features: { dispatch: 'handlers', upvalues: 'cells', minify: false } });
+    if (!DISPATCH.test(text) || !LIST.test(text)) throw new Error('the generator writes its loops in another way now');
+    fs.writeFileSync(file, text.replace(DISPATCH, 'if not $1 then continue end break$2').replace(LIST, loop), 'latin1');
+    const program = records.exportProgram(load(file)), wanted = runSource(CAPTURED), got = runProgram(program);
+    for (const f of Object.values(program.fns)) if (!f.complete) throw new Error(`${f.id}: ${f.failures[0].msg}`);
+    if (!same(wanted, got)) throw new Error(firstDifference(wanted, got));
+  });
+}
 
 // a value that is being stored needs no temporary, only one that is still to be stored does
 suite.test('no temporaries for simple assignments', () => {

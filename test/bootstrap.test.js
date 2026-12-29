@@ -7,57 +7,12 @@ const path = require('path');
 const { Worker, isMainThread } = require('worker_threads');
 const { Suite } = require('./harness');
 const { deobfuscate } = require('../lib/pipeline');
+const { load } = require('../lib/vm/load');
 const { whyItEnded, conversation } = require('../lib/vm/bootstrap');
+const { twoStages } = require('./two-stages');
 
-const KEY = 7; // length of the class name "Players"
-const ASK_ENGINE = '#game:GetService("Players").ClassName';
 // days since 1970 of the day for which this key is right: 2025-01-08 (the mock host's clock starts at 2025-01-01)
 const ASK_DATE = 'math.floor(os.time() / 86400) - 20089';
-
-/**
- * A tiny VM. Its first program calls decode(), which subtracts a key from the numbers of the second one, and starts what it gets. Like a
- * real deserializer, decode() fails when the key was wrong. `key` is the expression the key is computed with.
- * Without prologue the loader itself decodes the script, and no instruction gets hold of the VM's own functions.
- * `setup`: statements that decode() runs first.
- */
-function twoStages(script, strings, { prologue: hasPrologue = true, setup = '', key = hasPrologue ? ASK_ENGINE : '#Instance.new("TextBox").ClassName' } = {}) {
-  const columns = script.map(([op, a, b, c]) => `{${[op, a, b, c].map(n => n + KEY).join(',')}}`).join(',');
-  const prologue = [[1, 1], [2, 2, 1, 1], [1, 3], [3, 2, 3], [5, 2]]; // r1 = T; r2 = T.decode; r3 = T; r2 = r2(r3); return r2(...)
-  const column = i => prologue.map(x => x[i] || 0).join(',');
-  return `return setmetatable({
-    data = "LPH!",
-    names = { "decode" },
-    strings = { ${strings.map(s => JSON.stringify(s)).join(',')} },
-    code = { ${columns} },
-    make = function(T, OPS, A, B, C, K)
-      return function(...)
-        local pc, R = 1, {}
-        while true do
-          local op = OPS[pc]
-          if op < 4 then
-            if op == 1 then R[A[pc]] = ${hasPrologue ? 'T' : 'nil'}
-            elseif op == 2 then R[A[pc]] = R[B[pc]][K[C[pc]]]
-            else R[A[pc]] = R[A[pc]](R[B[pc]]) end
-          elseif op == 4 then R[A[pc]] = K[B[pc]]
-          elseif op == 5 then return R[A[pc]](...)
-          elseif op == 6 then R[A[pc]] = getfenv()[K[B[pc]]]
-          elseif op == 8 then pc = pc - 1
-          else return end
-          pc = pc + 1
-        end
-      end
-    end,
-    key = function() return ${key} end,
-    decode = function(T)
-      ${setup}
-      local key, columns = T.key(), { {}, {}, {}, {} }
-      for i, row in ipairs(T.code) do for j = 1, 4 do columns[j][i] = row[j] - key end end
-      if columns[1][#T.code] ~= 7 then error("damaged code") end
-      return T.make(T, columns[1], columns[2], columns[3], columns[4], T.strings)
-    end,
-    start = function(T) ${hasPrologue ? '' : 'do return T.decode(T) end '}return T.make(T, {${column(0)}}, {${column(1)}}, {${column(2)}}, {${column(3)}}, T.names) end,
-  }, {}):start()(...)`;
-}
 
 function tests() {
   const suite = new Suite('bootstrap');
@@ -72,6 +27,10 @@ function tests() {
       suite.check(what, source.trim() === 'print("it works")', source);
     }
 
+    for (const [what, options, wanted] of [['no', {}, false], ['in the prologue', { setup: 'cache = {}' }, true], ['in a loader', { setup: 'cache = {}', prologue: false }, true]]) {
+      fs.writeFileSync(file, twoStages(...script, options));
+      suite.check(`globals that were set: ${what}`, load(file).touched === wanted);
+    }
     // Functions of the VM that check the host while the script is loaded. When one does not accept it, it calls a function that never returns.
     const crash = 'T.make(T, { 8 }, {}, {}, {}, {})', check = then => `if Instance.new("Frame").ClassName ~= "TextBox" then ${then} end `;
     for (const [what, setup] of [['a check that ends in a loop', check(`${crash}()`)],
@@ -81,6 +40,10 @@ function tests() {
       suite.check(`a loader with ${what}`, source.trim() === 'print("it works")' && !report.incomplete, source);
       suite.check(`a loader with ${what}: time`, ms < 20000, `${ms} ms`);
     }
+    // several functions of the interpreter share this variable, and all of them get to the script
+    fs.writeFileSync(file, twoStages(...script, { locals: 'local apply; apply = function(f, x) return f(x) end', call: 'apply(R[A[pc]], R[B[pc]])' }));
+    const shared = deobfuscate(file).source;
+    suite.check('handed over: a function in a variable that several functions share', shared.trim() === 'print("it works")', shared);
 
     // objects and constants of the engine that only exist in the host the prologue ran in
     const setup = 'T.place, T.letter, T.kinds, T.offset = game, Enum.KeyCode.E, Enum.Material, Vector2.new(3, 4.5)';
@@ -106,6 +69,10 @@ function tests() {
     suite.check('a key from another day: no protection code in the output', today.source.trim().split('\n').every(line => line.startsWith('--')), today.source);
     const kept = deobfuscate(dated, { keepProtection: true });
     suite.check('a key from another day, --keep-protection: the prologue is shown', /os\.time/.test(kept.source) && kept.report.incomplete >= 1, kept.source.slice(0, 300));
+    // the same script made for the day of the mock host: what stops it above is the day and nothing else
+    fs.writeFileSync(dated, twoStages(...script, { key: 'math.floor(os.time() / 86400) - 20082' }));
+    const fits = deobfuscate(dated);
+    suite.check('a key from the day of the mock host', fits.source.trim() === 'print("it works")' && !fits.report.incomplete, fits.source);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

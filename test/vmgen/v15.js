@@ -561,10 +561,10 @@ function build({ program, host, features: f, stream, names, compileText }) {
     }),
   }));
 
-  const nativeRng = stream('native'), chosen = new Map();
+  const nativeRng = stream('native'), chosen = new Map(program.protos.filter(p => p.native).map(p => [p, names.hide(p.native)]));
   if (f.native) {
     for (const p of program.protos) {
-      if (p === program.main || !nativeRng.chance(0.6)) continue;
+      if (p === program.main || chosen.has(p) || !nativeRng.chance(0.6)) continue;
       const text = nativeBody(p, { host, names, rng: nativeRng, cell });
       if (text) chosen.set(p, text);
     }

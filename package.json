@@ -1,6 +1,6 @@
 {
   "name": "lua-devirtualizer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shows what a Lua script does when its code runs on an embedded virtual machine: what it reaches outside of itself, and its source in readable form",
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
@@ -16,9 +16,11 @@
   },
   "main": "lib/pipeline.js",
   "files": [
+    "CHANGELOG.md",
     "deob.js",
     "deob.cmd",
     "docs/",
+    "example/",
     "lib/",
     "THIRD-PARTY-NOTICES.md"
   ],

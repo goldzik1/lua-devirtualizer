@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { generate } = require('./vmgen');
 const { Suite, runSource, same } = require('./harness');
 const { parseArguments, UsageError } = require('../lib/cli/arguments');
@@ -75,17 +75,48 @@ function testPlan() {
     ['p/a.lua > x/a.lua', 'p/a.luau > x/a-2.lua', 'p/b.txt > x/b.lua', 'p/deeper/a.lua > x/deeper/a.lua']);
   check('files of the same name', plan(['p/a.lua', 'q/a.lua', 'p/a.lua'], 'x'), ['p/a.lua > x/a.lua', 'q/a.lua > x/a-2.lua']);
   check('wildcards', plan(['p/*.lua']), ['p/a.lua > p/a.deob.lua']);
+  fs.symlinkSync(path.join(dir, 'p'), path.join(dir, 'to-p'), 'junction');
+  check('a result behind a link', plan(['p/a.lua'], 'to-p/x/b.lua'), ['p/a.lua > to-p/x/b.lua']);
 
   for (const [label, inputs, out, message] of [
     ['a missing file', ['missing.lua'], null, 'no such file or directory: missing.lua'],
     ['nothing matches', ['p/*.xyz'], null, 'no file matches p/*.xyz'],
     ['the script itself as output', ['p/a.lua'], 'p/a.lua', /^the result would overwrite the script/],
     ['the directory itself as output', ['p'], 'p', /^the result would overwrite the script/],
+    ['the script itself behind a link', ['p/a.lua'], 'to-p/a.lua', /^the result would overwrite the script/],
+    ['the directory itself behind a link', ['to-p'], 'p', /^the result would overwrite the script/],
     ['several scripts into one file', ['p/a.lua', 'q/a.lua'], 'p/b.txt', /is a file, but the results of several scripts need a directory$/],
   ]) {
     const got = within(() => usageError(() => planFiles(inputs, out)));
     suite.check(label, message instanceof RegExp ? message.test(got) : got === message, got);
   }
+}
+
+/** --inspect answers for a whole directory: nothing in it is left out without a word. */
+function testSearch() {
+  for (const name of ['s/b.lua', 's/b.deob.lua', 's/.hidden/a.lua', 's/node_modules/c.lua', 's/locked/d.lua', 'beside/e.lua']) write(name, '');
+  write('s/._b.lua', '\x00\x05\x16\x07\x00\x02\x00\x00');
+  write('s/._f.lua', 'print(1)');
+  // Windows lets everybody make a junction; other systems make a link of it
+  for (const [target, link] of [['beside', 's/a-link'], ['s', 'beside/back']]) fs.symlinkSync(path.join(dir, target), path.join(dir, link), 'junction');
+  const { readdirSync } = fs;
+  const names = (inputs, everywhere) => {
+    fs.readdirSync = (name, ...options) => {
+      if (path.basename(name) === 'locked') throw Object.assign(new Error('EACCES: permission denied'), { syscall: 'scandir' });
+      return readdirSync(name, ...options);
+    };
+    try {
+      return within(() => planFiles(inputs, null, false, everywhere).map(({ name }) => name.replace(/\\/g, '/')).join(' '));
+    } finally {
+      fs.readdirSync = readdirSync;
+    }
+  };
+  const check = (label, got, expected) => suite.check(label, got === expected, got);
+  check('what a directory holds beside the work of the user is left out', names(['s'], false), '._f.lua b.lua locked');
+  check('--inspect leaves nothing out', names(['s'], true), '._f.lua .hidden/a.lua b.deob.lua b.lua locked node_modules/c.lua a-link/e.lua');
+  check('of several directories the line has the whole path', names(['s/.hidden', 's/node_modules', 's/b.lua'], true), 's/.hidden/a.lua s/node_modules/c.lua b.lua');
+  check('and of files with the same name', names(['p/a.lua', 'q/a.lua', 's/b.lua']), 'p/a.lua q/a.lua b.lua');
+  check('wildcards leave nothing out either', `${names(['s/b*.lua'], true)} ${names(['s/b*.lua'], false)}`, 'b.deob.lua b.lua b.lua');
 }
 
 // ---- terminals ------------------------------------------------------------------------------------------------------------------
@@ -118,9 +149,24 @@ function testDifferent() {
   const hostile = resultLine({ ...entry, state: 'failed', error: 'stopped with \xc3\xa9\n\x1b[2Jprint("ok")' }, 5);
   suite.check('text of a script neither breaks the line nor controls the terminal', hostile === 'FAILED      a.lua    1.2 s  Luraph 14.1: stopped with \u00e9 [2Jprint("ok")', JSON.stringify(hostile));
   const text = summary([entry, { ...entry, verify: { kind: 'same' } }], 61000);
+  const path1 = resultLine({ ...entry, state: 'failed', error: 'stopped with \xc3\xa9, open "C:/caf\u00e9/a.lua"' }, 5);
+  suite.check('a path beside such a text stays as it is', path1.endsWith('stopped with \u00e9, open "C:/caf\u00e9/a.lua"'), path1);
   suite.check('the last line counts it', text === '2 of 2 scripts recovered completely, 1 does not behave like the original (61.0 s)', text);
   const note = warning({ verdict: 'missing print("\r\nos.exit()")' });
   suite.check('the result says it in one comment line', /^-- WARNING[^\r\n]+\n$/.test(note), JSON.stringify(note));
+}
+
+function testGaps() {
+  const entry = { state: 'incomplete', input: 'a.lua', error: null, wallMs: 1000, version: null, profile: 'roblox', virtualised: true, functions: 9, lines: 10 };
+  const says = (what, details, wanted) => {
+    const line = resultLine({ ...entry, incomplete: entry.functions - details.complete, ...details }, 5).split('Luraph for Roblox: ')[1];
+    suite.check(`the line of a script with ${what}`, line === wanted, line);
+  };
+  const GAPS = '2 of 9 functions have gaps, marked with error("devirtualizer: ...")', lost = { error: 'no key' }, found = { functions: 2, complete: 2 };
+  says('gaps', { complete: 7 }, GAPS);
+  says('a script inside that is missing', { complete: 8, inside: [lost, found] }, 'a protected script inside of it could not be recovered: no key');
+  says('gaps and two such scripts', { complete: 5, inside: [lost, lost] }, `${GAPS}; 2 protected scripts inside of it could not be recovered: no key`);
+  says('a script inside that is there', { state: 'ok', complete: 9, inside: [found] }, '9 functions, 10 lines');
 }
 
 // ---- the whole program ---------------------------------------------------------------------------------------------------------
@@ -198,6 +244,8 @@ function testScripts() {
   const expected = runSource(PROGRAM);
   const all = deob('in', '-o', 'out', '--report', 'reports/r.json');
   suite.check('a directory of protected scripts is recovered', all.code === 0 && all.text.includes('3 of 3 scripts recovered completely'), all.text);
+  const names = [...all.text.matchAll(/^ok +(\S+)/gm)].map(([, name]) => name.replace(/\\/g, '/')).sort().join();
+  suite.check('the lines say where in the directory a script is', names === 'deeper/three.txt,deeper/two.luau,one.lua', all.text);
   for (const name of ['one.lua', 'deeper/two.lua', 'deeper/three.lua']) {
     const text = read(`out/${name}`);
     const does = /^\s*print\("sum", /m.test(text) ? runSource(text) : null;
@@ -206,6 +254,8 @@ function testScripts() {
   const report = JSON.parse(read('reports/r.json'));
   suite.check('the report has one entry per script, in the order of the input', report.map(e => path.basename(e.input)).join() === 'three.txt,two.luau,one.lua' &&
     report.every(e => e.state === 'ok' && e.error === null && e.output && e.functions >= 2 && e.complete === e.functions), JSON.stringify(report, null, 1));
+  const lines = report.map(({ output }) => read(output).split('\n').length - 1);
+  suite.check('the report counts the lines of the result', report.every((e, i) => e.lines === lines[i]), `${report.map(e => e.lines)} instead of ${lines}`);
 
   // a mistake of Luraph that keeps every host from loading the script, in a statement beside the program
   write('mistake.lua', `print("ab":upper())\n${generate(PROGRAM, { seed: 6, style: 'v14', host: 'luau' })}`);
@@ -220,8 +270,23 @@ function testScripts() {
   suite.check('a damaged script is repaired, and the result says so', damaged.code === 0 && /^the line breaks behind its header/.test(entry.repaired) && entry.verify.kind === 'same' &&
     /^-- The protected file is damaged: the line breaks behind its header [^\n]*\n\n/.test(repaired) && repaired.includes('"sum"'), damaged.text + repaired);
 
+  write('utf16.lua', Buffer.from(`\ufeff${generate(PROGRAM, { seed: 1, style: 'v14', host: 'lua51' })}`, 'utf16le').toString('latin1'));
+  const wide = deob('utf16.lua', '--verify');
+  suite.check('a script in UTF-16 is recovered and compared', wide.code === 0 && wide.text.includes('behaviour: same') && read('utf16.deob.lua').includes('"sum"'), wide.text);
+
   const single = deob(path.join('in', 'one.lua'), '--quiet');
   suite.check('--quiet is quiet and the result is beside the script', single.code === 0 && single.text === '' && read('in/one.deob.lua').includes('"sum"'), single.text);
+}
+
+/** deob.js folder | head */
+async function testClosedPipe() {
+  for (const name of ['pipe/a.lua', 'pipe/b.lua', 'pipe/c.lua']) write(name, 'print(1)');
+  const child = spawn(process.execPath, [CLI, 'pipe', '--inspect', '--jobs', '1'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  let complaint = '';
+  child.stderr.on('data', data => { complaint += data; });
+  child.stdout.destroy();
+  const code = await new Promise(resolve => { child.on('close', resolve); });
+  suite.check('when nobody reads the messages any more, the work ends quietly', code === 1 && complaint === '', `${code} ${complaint}`);
 }
 
 /** V8 ends its process when a heap is full: that must be the end of one script only, and the reason has to be told. */
@@ -234,10 +299,14 @@ async function testMemory() {
   suite.check('the script beside it is recovered', Boolean(usual.source) && usual.source.includes('"sum"') && usual.report.incomplete === 0, JSON.stringify(usual).slice(0, 300));
   suite.check('progress is reported', seen.includes('load') && seen.includes('print'), seen.join());
   const gone = await run({ input: path.join(dir, 'gone.lua'), options: {} }, 60);
-  suite.check('a script that cannot be read is one that failed', /^internal error: ENOENT.*gone\.lua/.test((gone.error || {}).message || '') &&
-    JSON.stringify(gone.report) === '{"version":null}', JSON.stringify(gone));
+  suite.check('a script that cannot be read is one that failed', /^it could not be read: ENOENT.*gone\.lua/.test((gone.error || {}).message || '') &&
+    !gone.error.stack && JSON.stringify(gone.report) === '{"version":null}', JSON.stringify(gone));
   const late = await run(job, 0.05);
   suite.check('the time limit ends a script', /^no result within 0.05 s/.test((late.error || {}).message || ''), JSON.stringify(late).slice(0, 300));
+  // the work ends before that, so that there is an answer
+  const hanging = fs.readFileSync(input, 'latin1').replace(/function\([^)]*\)/, '$& local n = 0 while true do n = n + 1 end ');
+  const endless = await run({ input: write('endless.lua', hanging), options: {} }, 5);
+  suite.check('a script that hangs is given up in time', /cut off \(the time was up, see --timeout\)/.test((endless.error || {}).message || ''), JSON.stringify(endless).slice(0, 300));
 }
 
 /** What a script that no host loads would do without the mistake of Luraph in it is what its result has to do. */
@@ -250,11 +319,14 @@ async function main() {
   try {
     testArguments();
     testPlan();
+    testSearch();
     testStatusLine();
     testDifferent();
+    testGaps();
     testMessages();
     await testSchedule();
     await testMemory();
+    await testClosedPipe();
     testScripts();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

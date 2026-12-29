@@ -3,9 +3,12 @@
  * Lua source -> register bytecode in the manner of Lua 5.1: what the virtual machines of test/vmgen execute.
  *
  *   compile(chunks, options) -> { main: Proto, protos: [Proto] }      chunks: parsed sources that run one after the other in one function
- *   Proto  { id, nparams, vararg, nregs, code: [Instr], children: [Proto], constants: [Const], captures: [Capture] }
+ *   Proto  { id, nparams, vararg, nregs, code: [Instr], children: [Proto], constants: [Const], captures: [Capture], native: text? }
  *   Capture { kind: 'reg'|'value'|'up', index }: where the enclosing function finds an upvalue when it creates the closure
  *   Instr  { op, line, ...operands }; jump targets (`to`) are references to other Instr objects, so passes can move code around
+ *
+ * LPH_NO_VIRTUALIZE(function ... end) keeps a function out of the byte code: `native` is its source, and it has no code. It must not use
+ * variables around it.
  *
  * Registers count from 0; parameters come first, every local variable has its own register, temporaries lie above.
  * An operand called "rk" is { r: register } or { k: Const }, Const = { t: 'nil'|'true'|'false'|'num'|'str', v, fl, i64 } (AST literals).
@@ -23,7 +26,10 @@ const ARITHMETIC = new Set(['+', '-', '*', '/', '%', '^', '//', '&', '|', '~', '
 const CONSTANTS = new Set(['nil', 'true', 'false', 'num', 'str']);
 const FIELDS_PER_FLUSH = 50; // items a table constructor collects in registers before SETLIST stores them
 
-const isMulti = e => e.t === 'call' || e.t === 'method' || e.t === 'vararg';
+/** The function in LPH_NO_VIRTUALIZE(function ... end), null for every other expression */
+const keptOut = e => (e.t === 'call' && e.f.t === 'global' && e.f.v === 'LPH_NO_VIRTUALIZE' && e.a.length === 1 && e.a[0].t === 'func' ? e.a[0] : null);
+const isCall = e => e.t === 'method' || (e.t === 'call' && !keptOut(e));
+const isMulti = e => isCall(e) || e.t === 'vararg';
 const isTruthy = k => k.t !== 'nil' && k.t !== 'false';
 const constantKey = k => `${k.t}:${k.fl ? 'f' : ''}${Object.is(k.v, -0) ? '-0' : k.i64 || k.v}`;
 const text = v => ({ t: 'str', v });
@@ -90,6 +96,7 @@ class FunctionCompiler {
     for (const b of this.node.params) this.declare(b, this.reserve());
     for (const chunk of this.chunks) {
       this.lineStarts = chunk.lineStarts;
+      this.src = chunk.src;
       this.statements(chunk.main ? chunk.main.body : chunk.body);
     }
     this.emit('RETURN', { a: 0, n: 0 });
@@ -198,7 +205,7 @@ class FunctionCompiler {
       case 'global': this.constant(text(e.v)); this.emit('GETGLOBAL', { a: t, k: text(e.v) }); break;
       case 'paren': case 'cast': this.exp(e.e, t); break;
       case 'index': this.index(e, t); break;
-      case 'call': case 'method': this.callTo(e, t); break;
+      case 'call': case 'method': if (keptOut(e)) this.native(keptOut(e), t); else this.callTo(e, t); break;
       case 'interp': this.exp(this.formatCall(e), t); break;
       case 'func': this.closure(e, t); break;
       case 'un': {
@@ -401,7 +408,7 @@ class FunctionCompiler {
   }
 
   closure(f, t) {
-    const child = new FunctionCompiler(this.program, this, f, [{ body: f.body, lineStarts: this.lineStarts }]);
+    const child = new FunctionCompiler(this.program, this, f, [{ body: f.body, lineStarts: this.lineStarts, src: this.src }]);
     const proto = child.run();
     this.proto.children.push(proto);
     const captures = child.ups.map(b => {
@@ -409,6 +416,15 @@ class FunctionCompiler {
       return { kind: this.byReference(b) ? 'reg' : 'value', index: this.register(b) };
     });
     proto.captures = captures;
+    this.emit('CLOSURE', { a: t, proto });
+  }
+
+  native(f, t) {
+    if (f.free.size) throw new Error('vmgen: a function outside of the virtual machine uses variables around it');
+    const proto = { id: this.program.protos.length, nparams: f.params.length, vararg: f.va, nregs: 1, children: [], constants: [], captures: [] };
+    Object.assign(proto, { native: this.src.slice(f.p, f.e), code: [{ op: 'RETURN', line: this.line, a: 0, n: 0 }] });
+    this.program.protos.push(proto);
+    this.proto.children.push(proto);
     this.emit('CLOSURE', { a: t, proto });
   }
 
@@ -575,7 +591,7 @@ class FunctionCompiler {
 
   returnStatement(s) {
     const [e] = s.r;
-    if (s.r.length === 1 && (e.t === 'call' || e.t === 'method')) {
+    if (s.r.length === 1 && isCall(e)) {
       this.call(e, -1, this.reserve(), true);
       return;
     }

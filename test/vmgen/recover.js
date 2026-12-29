@@ -4,8 +4,9 @@
  *
  *   recover({ name, source, host, style, seed, features, base, random })
  *     name      a program of programs.js; or `source`, any text; or `random`, a seed for test/generator.js
+ *     style     as in index.js; null: the source is the file, it has protected scripts in it already
  *     change    [pattern, replacement] for the protected script
- *     -> { problems: [text], alike, protectedText, result, profile, ms }
+ *     -> { problems: [text], alike, protectedText, result, report, profile, ms }
  *     problems  everything that went wrong: missing functions, other behaviour, text that does not parse
  *     alike     0 - 1, how much the statements resemble the ones of the source (names and layout do not count)
  *
@@ -32,7 +33,7 @@ const sourceOf = job => job.source || (job.random ? random.generate(job.random, 
 
 function recover(job) {
   const source = sourceOf(job), problems = [], started = Date.now();
-  const generated = generate(source, job), protectedText = job.change ? generated.replace(...job.change) : generated;
+  const generated = job.style === null ? source : generate(source, job), protectedText = job.change ? generated.replace(...job.change) : generated;
   if (job.change && protectedText === generated) problems.push('nothing to change in the protected script');
   const file = path.join(os.tmpdir(), `vmgen-${process.pid}-${threadId}.lua`);
   let result = null, report = null, alike = 0;
@@ -47,11 +48,11 @@ function recover(job) {
   if (report) {
     if (report.incomplete) problems.push(`incomplete (${report.complete} of ${report.functions}): ${[...new Set(report.failures.map(f => f.msg))].slice(0, 3).join('; ')}`);
     // the script may have been recognised as one for another host that understands it as well
-    const host = HOST_OF_PROFILE[report.profile], expected = execute(source, host), actual = execute(result, host);
+    const host = HOST_OF_PROFILE[report.profile], expected = execute(source.replace(/\bLPH_NO_VIRTUALIZE(?=\()/g, ''), host), actual = execute(result, host);
     if (!same(expected, actual)) problems.push(`other behaviour: ${difference(expected, actual)}`);
     try { alike = similarity(source, result).order / 100; } catch (e) { problems.push(`cannot be compared: ${e.message}`); }
   }
-  return { problems, alike, protectedText, result, profile: report && report.profile, ms: Date.now() - started };
+  return { problems, alike, protectedText, result, report, profile: report && report.profile, ms: Date.now() - started };
 }
 
 module.exports = recover;

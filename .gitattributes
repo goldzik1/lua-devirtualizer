@@ -1,3 +1,7 @@
 # LF everywhere, whatever the system configuration says; cmd.exe needs CRLF
 * text=auto eol=lf
 *.cmd text eol=crlf
+# made by dev/example.js: GitHub folds their changes and does not count them as code of this project
+example/daily.protected.lua linguist-generated
+example/daily.readable.lua linguist-generated
+example/daily.readable.html linguist-generated

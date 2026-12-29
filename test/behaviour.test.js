@@ -6,6 +6,8 @@ const { parallel } = require('../lib/verify/isolate');
 const { diff } = require('../lib/verify/diff');
 const { readSource } = require('../lib/verify/source');
 const { trace, format } = require('../lib/verify/trace');
+const { quoted, syntaxOf } = require('../lib/lang/literals');
+const { twoStages } = require('./two-stages');
 const { Suite } = require('./harness');
 
 const SOURCE = `
@@ -28,6 +30,71 @@ const PROTECTED = {
   'v15, virtualised function in front of the program': { style: 'v15', seed: 7, features: { bootstrap: true, wrapped: false } },
 };
 
+// ---- programs inside of the program ----
+
+/** A program that starts another one: `start` is an expression. Everything it does itself happens on both sides of a comparison. */
+const around = start => `
+print("outer")
+task.spawn(function() for i = 1, 3 do task.wait(1) print("thread", i) end end)
+game:GetService("RunService").Heartbeat:Connect(function() print("beat", os.clock()) end)
+print("result", ${start})
+print("id", tostring({}):sub(-4))`;
+const INNER = `
+local label = Instance.new("TextLabel")
+label.Name = type((...))
+label.Parent = workspace
+task.spawn(function() task.wait(2) print("inner thread") end)
+game:GetService("RunService").Stepped:Connect(function() print("inner beat") end)
+return "done"`;
+/** `mark`: what keeps a function out of the VM */
+const keptOut = mark => `
+task.spawn(${mark}(function() task.wait(2) print("inner thread") end))
+game:GetService("RunService").Stepped:Connect(${mark}(function() print("inner beat") end))
+print(${mark}(function(a) return a .. "!" end)("inner"))`;
+const inFunction = code => `LPH_NO_VIRTUALIZE(function(...) ${code}\nend)`, inText = code => `loadstring(${quoted(code, syntaxOf('luau'))})`;
+const asIs = code => `(function(...) ${code}\nend)`;
+const inner = options => generate(INNER, { host: 'luau', seed: 3, ...options });
+const outer = (source, options) => generate(source, { host: 'luau', seed: 9, style: 'v14', ...options });
+const BEHIND_PROLOGUE = { style: 'v15', seed: 5, features: { wrapped: true } };
+
+// What the protection of the inner program does is done by its loader or its prologue, at once or later
+const NOTICED = `local probe = Instance.new("Folder") probe.Name = tostring({}) probe.Parent = workspace
+  task.spawn(function() task.wait(1) print("probe") task.wait(40) end) game:GetService("RunService").Heartbeat:Connect(function() print("probe") end)
+  coroutine.wrap(task.wait)(0) task.delay(2, print, "probe") task.cancel(task.delay(50, print)) task.spawn(error, "probe")
+  clonefunction(T.make(T, { 7 }))()`; // a function of the interpreter that does nothing
+const MANY = ' for i = 1, 499 do workspace.ChildAdded:Connect(function() if i == 499 then print("the last one") end end) end'; // 500 are called
+const FAILS_LATER = 'local old, n = print, 0 print = function(...) n = n + 1 if n == 2 then print = old error("broken", 0) end old(...) end';
+const [WORKS, STRINGS] = [[[6, 1, 1, 0], [4, 2, 2, 0], [3, 1, 2, 0], [7, 0, 0, 0]], ['print', 'it works']];
+const asking = options => twoStages(WORKS, STRINGS, { setup: NOTICED, ...options });
+
+const NESTED = { // name -> [original, source]
+  'one outside of the VM gets the arguments of the script': [outer(around(`${inFunction(inner({ style: 'v14' }))}(...)`)), around(`${asIs(INNER)}(...)`)],
+  'one in a text gets the arguments of the script': [outer(around(`${inText(inner(BEHIND_PROLOGUE))}(...)`), { style: 'v15' }), around(`${asIs(INNER)}(...)`)],
+  'one that decodes its interpreter gets the arguments of the script': [
+    outer(around(`${asIs(inner({ style: 'v14', features: { stage: true } }))}(...)`)), around(`${asIs(INNER)}(...)`)],
+  'one that decodes its interpreter, outside of the VM': [
+    outer(around(`${inFunction(inner({ style: 'v14', features: { stage: true } }))}(...)`), { style: 'v15' }), around(`${asIs(INNER)}(...)`)],
+  'one with functions outside of its VM': [
+    outer(around(`${inFunction(generate(keptOut('LPH_NO_VIRTUALIZE'), { host: 'luau', seed: 3, style: 'v14' }))}()`)), around(`${asIs(keptOut(''))}()`)],
+  'one in a script of an old version gets the arguments': [
+    outer(around(`${inText(inner({ style: 'v14' }))}(...)`), { style: 'classic' }), around(`${asIs(INNER)}(...)`)],
+  'one behind a prologue, itself inside of one behind a prologue': [
+    outer(around(`${inFunction(outer(`return ${inText(inner(BEHIND_PROLOGUE))}(...)`, BEHIND_PROLOGUE))}(...)`), BEHIND_PROLOGUE), around(`${asIs(INNER)}(...)`)],
+  'the prologue of one uses the host': [outer(around(`${inFunction(asking())}(...)`)), around('print("it works")')],
+  'the prologue of one in a text uses the host': [outer(around(`${inText(asking())}(5)`)), around('print("it works")')],
+  'the prologue of one in a script that never gets its arguments': [
+    outer(around(`${inText(asking())}(5)`), { style: 'classic' }), around('print("it works")')],
+  'one whose protection has a handler, among very many': [
+    outer(around(`${inFunction(asking())}()`) + MANY), around('print("it works")') + MANY],
+  'the loader of one uses the host': [outer(around(`${inFunction(asking({ prologue: false }))}(5)`)), around('print("it works")')],
+  'an error in a function that the protection has made': [
+    outer(around(`${inFunction(asking({ setup: FAILS_LATER }))}()`)), around(`(function() ${FAILS_LATER} print("it works") end)()`)],
+  'one that is started twice': [outer(`local start = ${inFunction(asking())} ${around('start(), start(1)')}`), around('print("it works"), print("it works")')],
+  'one in a file that is not protected itself': [around(`${asIs(asking())}(...)`), around('print("it works")')],
+  'one behind statements of its own loader': [`return (function(...) ${around(5)} ${asking()} end)(...)`, `${around(5)} print("it works")`],
+  'one that stays in the result with its loader': [outer(around(`${inFunction(asking())}(...)`)), around(`${asIs(asking())}(...)`)],
+};
+
 async function main() {
   const suite = new Suite('behaviour');
   const expect = (ok, text) => { if (!ok) throw new Error(text); };
@@ -44,16 +111,44 @@ async function main() {
     const { kind, text } = verdict(different);
     expect(kind === 'different' && /first: TextLabel#1\.Text = "Head 1" became TextLabel#1\.Text = "xHead 1"/.test(text), text);
   });
+  suite.test('what a prologue does is not part of the trace', () => {
+    const t = trace(asking(), { protected: true });
+    expect(t.events.map(e => format(e)).join() === 'print: it works' && t.prologue.events > 3, JSON.stringify(t.events));
+  });
+  const nested = await parallel(Object.values(NESTED).map(pair => () => compareSources(...pair, { seconds: 60, worlds: [0, 1] })));
+  Object.keys(NESTED).forEach((name, i) => suite.test(`programs inside of the program: ${name}`, () => {
+    const { results: [{ original, output, matched }] } = nested[i], actions = output.events.filter(e => e.kind !== 'read').length;
+    expect(nested[i].same && matched === actions && matched > 10, `${verdict(nested[i]).text}, ${matched} of ${original.events.length}`);
+  }));
   const front = 'print("in front of it")\n';
   const [added, lost] = await parallel([[front + originals[0][1], front + SOURCE], [originals[0][1], front + SOURCE]].map(pair => () => compareSources(...pair, { seconds: 60 })));
   suite.test('statements in front of the program are actions of both sides', () => {
     expect(added.same && added.results[0].matched > 10, verdict(added).text);
     expect(verdict(lost).kind === 'different', 'statements only the result has are a difference');
   });
-  const both = `(function() run("LPH${'x'.repeat(40)}") end)(...)\n`;
-  const several = verdict(await compareSources(both + ';' + both, 'print(1)', { seconds: 60 }));
-  suite.test('two programs in one file are not compared as if they were one', () => {
-    expect(several.kind === 'unknown' && /2 protected programs/.test(several.text), several.text);
+  const behindOneAnother = list => list.join('\nprint("between")\n;'), starts = f => `${asIs(f)}(...)`;
+  const several = await parallel(['"it works"', '"it" .. 1'].map(text => () => compareSources(
+    behindOneAnother([asking(), inner(BEHIND_PROLOGUE), inner({ style: 'v14' })].map(starts)),
+    behindOneAnother([`print(${text})`, starts(INNER), starts(INNER)]), { seconds: 60 })));
+  suite.test('several programs in one file', () => {
+    const { results: [{ original, matched }] } = several[0], actions = original.events.filter(e => e.kind !== 'read').length;
+    expect(several[0].same && matched === actions && matched > 15, `${verdict(several[0]).text}, ${matched} of ${actions}`);
+    expect(verdict(several[1]).text.includes('first: print: it works became print: it1'), verdict(several[1]).text);
+  });
+  suite.test('a script with a long text and loadstring in it is not the loader of a program', () => {
+    const run = (source, isProtected) => trace(source, { protected: isProtected, world: 1 }).events.map(e => format(e)).join();
+    const texts = ['All pictures were made by somebody else. '.repeat(30), `https://example.com/${'a/'.repeat(600)}`, 'iVBORw0KGgo/+A=='.repeat(70)];
+    for (const text of texts) {
+      const source = `local function start()
+        local long = "${text}"
+        print(#long, loadstring("return 1")())
+        for i = 1, 20 do print(workspace:FindFirstChild("Part" .. i)) end
+      end
+      start()`;
+      const plain = run(source, false), inside = run(source, 'inside');
+      expect(plain.includes('nil') && plain.includes('Part'), `nothing is missing in this world: ${plain}`);
+      expect(inside === plain, `${text.slice(0, 20)}: ${inside}\nand not\n${plain}`);
+    }
   });
   suite.test('a run that ends between two threads because nothing is left to spend is cut off, not finished', () => {
     const run = maxEvents => trace('for i = 1, 5 do task.delay(i, print, i) end', { maxEvents });

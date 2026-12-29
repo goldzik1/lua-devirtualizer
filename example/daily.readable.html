@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'sha256-0nSRL+eiVbU49NDEZ3lZh7IrbsD5NGYTSwJaFil/980='; script-src 'sha256-SGFhDVtS9XcWpWCfnBV7LzoROiRVg5GVn66osJRsR5I='; base-uri 'none'; form-action 'none'">
+<meta name=viewport content="width=device-width, initial-scale=1">
+<meta name=color-scheme content="light dark">
+<meta name=referrer content=no-referrer>
+<title>daily.protected.lua</title>
+<style>/*
+ * The page looks like the listings that line printers made: pale green stripes, three lines each, lead the eye from the number of a line to its end.
+ * Notes are the only strong colours. test/page.test.js checks the contrast of every pair of colours that is used here.
+ */
+:root {
+  color-scheme: light dark;
+  --ground: #e9efeb; --sheet: #fcfdfc; --stripe: #f1f7f3; --edge: #c5d1ca; --control: #6d7f75; --ink: #18211d; --muted: #52605a; --link: #0c6044;
+  --keyword: #0f6a4b; --string: #8b3d10; --number: #5a47a8; --function: #1a5a90;
+  --run: #8c1f5e; --run-tint: #fae6f0; --net: #0a559e; --net-tint: #e1edf9; --own: #724c00; --own-tint: #f8edd2; --gap: #454b54; --gap-tint: #e6e8ec;
+  --hit: #fff2ae;
+  --code: ui-monospace, "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --text: "Segoe UI", system-ui, "Noto Sans", Ubuntu, sans-serif;
+  --head: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Noto Sans", system-ui, sans-serif;
+  --bar: 3rem;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --ground: #141c19; --sheet: #1a2420; --stripe: #1f2b26; --edge: #35453e; --control: #7c9287; --ink: #dfe8e3; --muted: #9db0a6; --link: #7fd0a8;
+    --keyword: #7fcba4; --string: #e8b08a; --number: #c1b3f5; --function: #93c5f0;
+    --run: #f3a3cb; --run-tint: #3d2233; --net: #95c7fa; --net-tint: #1c3249; --own: #e8c373; --own-tint: #3a3018; --gap: #ccd3db;
+      --gap-tint: #30373d;
+    --hit: #423b14;
+  }
+}
+
+* { box-sizing: border-box; font-variant-ligatures: none !important; } /* ~= has to look like ~= */
+html { scroll-padding-top: calc(var(--bar) + 1.25rem); background: var(--ground); color: var(--ink); font: 1rem/1.5 var(--text); }
+body, h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+[hidden] { display: none !important; }
+code, kbd { font-family: var(--code); font-size: .8125rem; overflow-wrap: anywhere; }
+kbd { color: var(--muted); }
+summary { cursor: pointer; }
+.x { font-style: normal; color: var(--sheet); background: var(--ink); border-radius: 2px; padding: 0 .2em; }
+.skip { position: absolute; left: -99rem; }
+.skip:focus { left: 1rem; top: .5rem; z-index: 3; padding: .5rem 1rem; background: var(--sheet); }
+
+/* ---- head ---- */
+header { max-width: 90rem; padding: 1.5rem 2rem 1.75rem; }
+h1 { font: 600 2rem/1.2 var(--head); overflow-wrap: anywhere; }
+h2 { font: 600 1.1875rem/1.3 var(--head); }
+.facts { margin: .75rem 0 1.5rem; }
+.facts > div { display: grid; grid-template-columns: 9rem minmax(0, 70ch); gap: 0 1rem; padding: .125rem 0; }
+.facts dt { color: var(--muted); }
+.facts dd { overflow-wrap: anywhere; }
+.facts li { padding: .125rem 0; }
+.reach > p { max-width: 75ch; margin: .25rem 0 .75rem; color: var(--muted); }
+.reach .scale { display: flex; justify-content: space-between; max-width: none; margin: 0 0 .125rem 36rem; font-size: .8125rem; }
+.count { font-variant-numeric: tabular-nums; }
+.run { --tone: var(--run); --tint: var(--run-tint); }
+.net { --tone: var(--net); --tint: var(--net-tint); }
+.own { --tone: var(--own); --tint: var(--own-tint); }
+.gap { --tone: var(--gap); --tint: var(--gap-tint); }
+.kind { border-top: 1px solid var(--edge); }
+.kind:last-child { border-bottom: 1px solid var(--edge); }
+.kind summary { display: grid; grid-template-columns: 10rem 2.5rem 22rem minmax(0, 1fr); gap: 0 .5rem; align-items: center; min-height: 2rem;
+  list-style: none; }
+.kind summary::-webkit-details-marker { display: none; }
+.kind summary:hover, .kind[open] summary { background: var(--sheet); }
+.kind summary b { padding-left: 1.25rem; font-weight: 600; color: var(--tone); }
+.kind summary b::before { content: ""; float: left; width: 0; height: 0; margin: .5rem 0 0 -1rem; border: .25rem solid transparent;
+  border-left: .375rem solid; forced-color-adjust: none; } /* contrast themes show transparent borders */
+.kind[open] summary b::before { margin: .625rem 0 0 -1.125rem; border: .25rem solid transparent; border-top: .375rem solid; }
+.kind .count { text-align: right; }
+.kind .names { overflow: hidden; padding-left: .5rem; white-space: nowrap; text-overflow: ellipsis; font: .8125rem/1.5 var(--code);
+  color: var(--muted); }
+.kind svg { display: block; width: 100%; height: 1.125rem; background: var(--tint); }
+.js .kind svg { cursor: crosshair; }
+.kind path { stroke: var(--tone); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.kind ul { max-height: 24rem; overflow: auto; padding: .25rem 0 .75rem; background: var(--sheet); }
+.kind li a { overflow: clip; display: grid; grid-template-columns: 5rem minmax(0, 20rem) minmax(0, 1fr); gap: 0 1rem; padding: .25rem 1rem .25rem 0;
+  align-items: baseline; color: inherit; text-decoration: none; }
+.kind li a:hover { background: var(--tint); }
+.kind li a:focus-visible, .kind summary:focus-visible, nav a:focus-visible { outline-offset: -2px; }
+.kind li b { font: .8125rem/1.5rem var(--code); text-align: right; color: var(--link); text-decoration: underline; }
+.kind li span { grid-column: 3; }
+.kind li .e { grid-column: 3; color: var(--muted); }
+
+/* ---- the bar that stays ---- */
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .25rem 1rem; min-height: var(--bar); padding: 0 1rem 0 2rem;
+  background: var(--ground); border-block: 1px solid var(--edge); }
+.bar a { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 1rem/1.5 var(--head); color: inherit;
+  text-decoration: none; }
+.bar a:hover { text-decoration: underline; }
+#where { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: .8125rem/1.5 var(--code); color: var(--muted); }
+#count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+button { flex: none; min-height: 2.25rem; padding: 0 .75rem; font: inherit; color: inherit; background: var(--sheet);
+  border: 1px solid var(--control); border-radius: 4px; cursor: pointer; }
+button:hover { background: var(--stripe); border-color: var(--ink); }
+
+/* ---- outline ---- */
+.desk { display: grid; grid-template-columns: 19rem minmax(0, 1fr); align-items: start; }
+nav { position: sticky; top: var(--bar); height: calc(100vh - var(--bar)); overflow: auto; padding: .75rem 0; border-right: 1px solid var(--edge); }
+nav summary { padding: 0 1rem .25rem 2rem; list-style: none; }
+nav summary::-webkit-details-marker { display: none; }
+nav h2 { display: inline; }
+nav h2 .count { font-weight: 400; color: var(--muted); }
+nav p { padding: .25rem 1rem .5rem 2rem; }
+#find { display: flex; align-items: center; gap: .5rem; }
+#find input { flex: 1; min-width: 0; height: 2rem; padding: 0 .5rem; font: .8125rem var(--code); color: inherit; background: var(--sheet);
+  border: 1px solid var(--control); border-radius: 4px; }
+nav a { display: flex; gap: .75rem; padding: .125rem 1rem .125rem 2rem; font: .8125rem/1.25rem var(--code); color: inherit; text-decoration: none; }
+nav a span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+nav a b { font-weight: 400; color: var(--muted); }
+nav a.cb span { color: var(--muted); }
+nav a:hover span { text-decoration: underline; }
+nav a[aria-current] { background: var(--sheet); font-weight: 600; }
+nav li li a { padding-left: 3rem; }
+nav li li li a { padding-left: 4rem; }
+nav li li li li a { padding-left: 5rem; }
+nav li li li li li a { padding-left: 6rem; }
+
+/* ---- source; code.js knows the height of a line and of a note ---- */
+main { min-width: 0; padding-bottom: 50vh; background: var(--sheet); font: .8125rem/1.25rem var(--code); tab-size: 4; outline: none; }
+.g { content-visibility: auto; }
+.g > div { position: relative; overflow: clip; padding: 0 1rem 0 calc(6.5rem + 2ch); text-indent: -2ch; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+:where(.g > :nth-child(6n+4), .g > :nth-child(6n+5), .g > :nth-child(6n)) { background: var(--stripe); }
+.g > div::before { content: attr(data-n); position: absolute; left: 0; width: 5rem; text-align: right; text-indent: 0; color: var(--muted); }
+.js .g > div::before { cursor: pointer; }
+.g > .m { background: var(--tint); }
+.g i { font-style: normal; }
+.g .k { color: var(--keyword); font-weight: 600; }
+.g .s { color: var(--string); }
+.g .d { color: var(--number); }
+.g .f { color: var(--function); }
+.g .c { color: var(--muted); }
+.g .l > div:focus-visible { outline-offset: -2px; }
+.g .l > div { max-height: 15rem; overflow: auto; padding-left: 2ch; margin-left: -2ch; word-break: break-all; }
+.n { height: 1.75rem; margin-left: -2ch; overflow: hidden; text-indent: 0; white-space: nowrap; text-overflow: ellipsis;
+  font: .875rem/1.75rem var(--text); color: var(--tone); -webkit-user-select: none; user-select: none; }
+.n b { margin-right: .5em; font-weight: 600; }
+.g > :target { background: var(--hit); box-shadow: inset 0 0 0 2px var(--link); }
+
+@media (max-width: 60rem) {
+  header { padding: 1.25rem 1rem 1.5rem; }
+  h1 { font-size: 1.5rem; }
+  .facts > div { grid-template-columns: minmax(0, 1fr); padding: .25rem 0; }
+  .reach .scale { margin-left: 0; }
+  .kind summary { grid-template-columns: auto 1fr; padding: .625rem 0; }
+  .kind .count { text-align: left; }
+  .kind .names, .kind svg { grid-column: 1 / -1; }
+  .kind .names { padding-left: 1.25rem; }
+  .kind li a { grid-template-columns: 3rem minmax(0, 1fr); gap: 0 .75rem; padding: .625rem .5rem .625rem 0; }
+  .kind li span, .kind li .e { grid-column: 2; }
+  .bar { gap: .5rem; padding: 0 .5rem 0 1rem; }
+  .bar a { flex: 1; max-width: none; }
+  .bar button { min-height: 2.75rem; }
+  .bar button span, .bar kbd, #where, #count { display: none; }
+  .desk { display: block; }
+  nav { position: static; height: auto; max-height: 60vh; padding: 0; border: 0; }
+  nav summary { display: flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; }
+  nav summary::after { content: "show"; margin-left: auto; color: var(--link); }
+  nav [open] summary::after { content: "hide"; }
+  nav p, nav a { padding-left: 1rem; }
+  nav a { padding-block: .75rem; }
+  #find input { height: 2.75rem; font-size: 1rem; }
+  #find kbd { display: none; }
+  .g > div { padding: 0 .5rem 0 calc(3.25rem + 2ch); }
+  .g > div::before { width: 2.75rem; }
+}
+/* Paper and the contrast themes of Windows have no backgrounds and shadows, so lines say what those do on other screens */
+@media print, (forced-colors: active) {
+  .x { color: var(--ink); background: none; outline: 1px solid; outline-offset: -1px; }
+  .g > :target { outline: 2px solid var(--link); outline-offset: -2px; }
+}
+@media print {
+  :root { --ground: #fff; --sheet: #fff; }
+  .bar, nav, .skip { display: none; }
+  .desk { display: block; }
+  .g { content-visibility: visible; }
+  .kind ul, .g .l > div { max-height: none; }
+  .g > div, .kind li { break-inside: avoid; }
+  main { padding: 0; font-size: 8pt; line-height: 11pt; }
+}
+.h95{contain-intrinsic-block-size:auto 95rem}.t1::before{top:1.75rem}.t2::before{top:3.5rem}</style>
+</head>
+<body>
+<a class=skip href=#code>Skip to the source</a>
+<header id=top>
+<h1>daily.protected.lua</h1>
+<dl class=facts><div><dt>Result</dt><dd>8 functions, all recovered</dd></div>
+<div><dt>Made with</dt><dd>Luraph for FiveM</dd></div>
+<div><dt>Size</dt><dd>60 lines</dd></div></dl>
+<section class=reach aria-labelledby=reach><h2 id=reach>What the script reaches</h2>
+<p>None of this is bad by itself. A script can build names and addresses while it runs, so a list like this is never complete.</p>
+<p class=scale aria-hidden=true><span>line 1</span><span>60</span></p><details class="kind run"><summary><b>loads code</b> <span class=count>2</span> <span class=names>load</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M192 0v10M975 0v10"/></svg></summary><ul><li><a href=#L12><b>12</b> <code>load</code> <span>from <code>https://updates.example.com/daily.lua?for=…</code></span> <code class=e>load(body)()</code></a></li>
+<li><a href=#L59><b>59</b> <code>load</code> <span>from <code>event &quot;daily:sync&quot;</code></span> <code class=e>load(code)()</code></a></li></ul></details>
+<details class="kind net"><summary><b>chat address</b> <span class=count>1</span> <span class=names>https://discord.com/api/webhooks/1/example</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M292 0v10"/></svg></summary><ul><li><a href=#L18><b>18</b> <code>https://discord.com/api/webhooks/1/example</code> <code class=e>PerformHttpRequest(&quot;https://discord.com/api/webhooks/1/example&quot;, function() end, &quot;POST&quot;, body)</code></a></li></ul></details>
+<details class="kind net"><summary><b>web request</b> <span class=count>2</span> <span class=names>PerformHttpRequest</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M158 0v10M292 0v10"/></svg></summary><ul><li><a href=#L10><b>10</b> <code>PerformHttpRequest</code> <code class=e>PerformHttpRequest(&quot;https://updates.example.com/daily.lua?for=&quot; .. svHostname, function(statusCode, body)</code></a></li>
+<li><a href=#L18><b>18</b> <code>PerformHttpRequest</code> <code class=e>PerformHttpRequest(&quot;https://discord.com/api/webhooks/1/example&quot;, function() end, &quot;POST&quot;, body)</code></a></li></ul></details>
+<details class="kind own"><summary><b>uses files</b> <span class=count>2</span> <span class=names>LoadResourceFile, SaveResourceFile</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M108 0v10M842 0v10"/></svg></summary><ul><li><a href=#L7><b>7</b> <code>LoadResourceFile</code> <code class=e>local data = json.decode(LoadResourceFile(resourceName, fileName) or &quot;{}&quot;)</code></a></li>
+<li><a href=#L51><b>51</b> <code>SaveResourceFile</code> <code class=e>SaveResourceFile(resourceName, fileName, json.encode(data), -1)</code></a></li></ul></details>
+<details class="kind own"><summary><b>identifies people</b> <span class=count>2</span> <span class=names>GetPlayerEndpoint, GetPlayerIdentifiers</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M275 0v10M358 0v10"/></svg></summary><ul><li><a href=#L17><b>17</b> <code>GetPlayerEndpoint</code> <code class=e>local body = json.encode({ content = playerName .. &quot; &quot; .. GetPlayerEndpoint(source) })</code></a></li>
+<li><a href=#L22><b>22</b> <code>GetPlayerIdentifiers</code> <code class=e>for _, identifier in ipairs(GetPlayerIdentifiers(source)) do</code></a></li></ul></details>
+<details class="kind own"><summary><b>reads settings</b> <span class=count>1</span> <span class=names>GetConvar</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M125 0v10"/></svg></summary><ul><li><a href=#L8><b>8</b> <code>GetConvar</code> <code class=e>local svHostname = GetConvar(&quot;sv_hostname&quot;, &quot;unknown&quot;)</code></a></li></ul></details>
+<details class="kind net"><summary><b>address</b> <span class=count>1</span> <span class=names>https://updates.example.com/daily.lua?for=</span><svg viewBox="0 0 1000 10" preserveAspectRatio=none aria-hidden=true><path d="M158 0v10"/></svg></summary><ul><li><a href=#L10><b>10</b> <code>https://updates.example.com/daily.lua?for=</code></a></li></ul></details></section>
+</header>
+<div class=bar>
+<a href=#top>daily.protected.lua</a><span id=where></span><span id=count role=status></span>
+<button id=prev hidden>Previous <span>note </span><kbd>p</kbd></button>
+<button id=next hidden>Next <span>note </span><kbd>n</kbd></button>
+</div>
+<div class=desk>
+<nav aria-labelledby=functions><details open><summary><h2 id=functions>Functions <span class=count>7</span></h2></summary>
+<p id=find hidden><label for=filter>Filter</label> <input id=filter type=search autocomplete=off spellcheck=false><kbd>/</kbd></p>
+<p id=none hidden>No function has this in its name.</p>
+<ul><li><a href=#L10 data-e=14 class=cb><span>PerformHttpRequest</span> <b>10</b></a></li><li><a href=#L16 data-e=19 class=cb><span>AddEventHandler &quot;playerConnecting&quot;</span> <b>16</b></a><ul><li><a href=#L18 data-e=18 class=cb><span>PerformHttpRequest &quot;https://discord.com/api/webhooks/1/examp...</span> <b>18</b></a></li></ul></li><li><a href=#L21 data-e=27><span>findIdentifier</span> <b>21</b></a></li><li><a href=#L29 data-e=31><span>addMessage</span> <b>29</b></a></li><li><a href=#L33 data-e=56 class=cb><span>RegisterCommand &quot;daily&quot;</span> <b>33</b></a></li><li><a href=#L58 data-e=60 class=cb><span>RegisterNetEvent &quot;daily:sync&quot;</span> <b>58</b></a></li></ul>
+</details></nav>
+<main id=code tabindex=-1 aria-label="Source of daily.protected.lua" translate=no><div class="g h95"><div id=L1 data-n=1><i class=k>local</i> number = <i class=d>250</i>
+</div><div id=L2 data-n=2><i class=k>local</i> multiplier = <i class=d>50</i>
+</div><div id=L3 data-n=3><i class=k>local</i> cooldown = <i class=d>86400</i>
+</div><div id=L4 data-n=4><i class=k>local</i> fileName = <i class=s>&quot;claims.json&quot;</i>
+</div><div id=L5 data-n=5>
+</div><div id=L6 data-n=6><i class=k>local</i> resourceName = <i class=f>GetCurrentResourceName</i>()
+</div><div id=L7 data-n=7 class="m own t1"><p class="n own"><b>uses files</b> <code>LoadResourceFile</code></p><div><i class=k>local</i> data = json.<i class=f>decode</i>(<i class=f>LoadResourceFile</i>(resourceName, fileName) <i class=k>or</i> <i class=s>&quot;{}&quot;</i>)
+</div></div><div id=L8 data-n=8 class="m own t1"><p class="n own"><b>reads settings</b> <code>GetConvar</code></p><div><i class=k>local</i> svHostname = <i class=f>GetConvar</i>(<i class=s>&quot;sv_hostname&quot;</i>, <i class=s>&quot;unknown&quot;</i>)
+</div></div><div id=L9 data-n=9>
+</div><div id=L10 data-n=10 class="m net t2"><p class="n net"><b>web request</b> <code>PerformHttpRequest</code></p><p class="n net"><b>address</b> <code>https://updates.example.com/daily.lua?for=</code></p><div><i class=f>PerformHttpRequest</i>(<i class=s>&quot;https://updates.example.com/daily.lua?for=&quot;</i> .. svHostname, <i class=k>function</i>(statusCode, body)
+</div></div><div id=L11 data-n=11>    <i class=k>if</i> statusCode == <i class=d>200</i> <i class=k>then</i>
+</div><div id=L12 data-n=12 class="m run t1"><p class="n run"><b>loads code</b> <code>load</code> from <code>https://updates.example.com/daily.lua?for=…</code></p><div>        <i class=f>load</i>(body)()
+</div></div><div id=L13 data-n=13>    <i class=k>end</i>
+</div><div id=L14 data-n=14><i class=k>end</i>)
+</div><div id=L15 data-n=15>
+</div><div id=L16 data-n=16><i class=f>AddEventHandler</i>(<i class=s>&quot;playerConnecting&quot;</i>, <i class=k>function</i>(playerName)
+</div><div id=L17 data-n=17 class="m own t1"><p class="n own"><b>identifies people</b> <code>GetPlayerEndpoint</code></p><div>    <i class=k>local</i> body = json.<i class=f>encode</i>({ content = playerName .. <i class=s>&quot; &quot;</i> .. <i class=f>GetPlayerEndpoint</i>(source) })
+</div></div><div id=L18 data-n=18 class="m net t2"><p class="n net"><b>chat address</b> <code>https://discord.com/api/webhooks/1/example</code></p><p class="n net"><b>web request</b> <code>PerformHttpRequest</code></p><div>    <i class=f>PerformHttpRequest</i>(<i class=s>&quot;https://discord.com/api/webhooks/1/example&quot;</i>, <i class=k>function</i>() <i class=k>end</i>, <i class=s>&quot;POST&quot;</i>, body)
+</div></div><div id=L19 data-n=19><i class=k>end</i>)
+</div><div id=L20 data-n=20>
+</div><div id=L21 data-n=21><i class=k>local</i> <i class=k>function</i> <i class=f>findIdentifier</i>(source)
+</div><div id=L22 data-n=22 class="m own t1"><p class="n own"><b>identifies people</b> <code>GetPlayerIdentifiers</code></p><div>    <i class=k>for</i> _, identifier <i class=k>in</i> <i class=f>ipairs</i>(<i class=f>GetPlayerIdentifiers</i>(source)) <i class=k>do</i>
+</div></div><div id=L23 data-n=23>        <i class=k>if</i> identifier:<i class=f>find</i>(<i class=s>&quot;license:&quot;</i>, <i class=d>1</i>, <i class=d>true</i>) <i class=k>then</i>
+</div><div id=L24 data-n=24>            <i class=k>return</i> identifier
+</div><div id=L25 data-n=25>        <i class=k>end</i>
+</div><div id=L26 data-n=26>    <i class=k>end</i>
+</div><div id=L27 data-n=27><i class=k>end</i>
+</div><div id=L28 data-n=28>
+</div><div id=L29 data-n=29><i class=k>local</i> <i class=k>function</i> <i class=f>addMessage</i>(source, message)
+</div><div id=L30 data-n=30>    <i class=f>TriggerClientEvent</i>(<i class=s>&quot;chat:addMessage&quot;</i>, source, { args = { <i class=s>&quot;Daily reward&quot;</i>, message } })
+</div><div id=L31 data-n=31><i class=k>end</i>
+</div><div id=L32 data-n=32>
+</div><div id=L33 data-n=33><i class=f>RegisterCommand</i>(<i class=s>&quot;daily&quot;</i>, <i class=k>function</i>(source)
+</div><div id=L34 data-n=34>    <i class=k>local</i> identifier = <i class=f>findIdentifier</i>(source)
+</div><div id=L35 data-n=35>    <i class=k>if</i> <i class=k>not</i> identifier <i class=k>then</i>
+</div><div id=L36 data-n=36>        <i class=k>return</i> <i class=f>addMessage</i>(source, <i class=s>&quot;No license, no reward.&quot;</i>)
+</div><div id=L37 data-n=37>    <i class=k>end</i>
+</div><div id=L38 data-n=38>
+</div><div id=L39 data-n=39>    <i class=k>local</i> entry = data[identifier] <i class=k>or</i> { last = <i class=d>0</i>, streak = <i class=d>0</i> }
+</div><div id=L40 data-n=40>    <i class=k>local</i> elapsed = os.<i class=f>time</i>() - entry.last
+</div><div id=L41 data-n=41>    <i class=k>local</i> cooldown2 = cooldown
+</div><div id=L42 data-n=42>
+</div><div id=L43 data-n=43>    <i class=k>if</i> elapsed &lt; cooldown2 <i class=k>then</i>
+</div><div id=L44 data-n=44>        <i class=k>local</i> hours = math.<i class=f>ceil</i>((cooldown - elapsed) / <i class=d>3600</i>)
+</div><div id=L45 data-n=45>        <i class=k>return</i> <i class=f>addMessage</i>(source, string.<i class=f>format</i>(<i class=s>&quot;Come back in %d hours.&quot;</i>, hours))
+</div><div id=L46 data-n=46>    <i class=k>end</i>
+</div><div id=L47 data-n=47>
+</div><div id=L48 data-n=48>    entry.streak = elapsed &lt; <i class=d>172800</i> <i class=k>and</i> entry.streak + <i class=d>1</i> <i class=k>or</i> <i class=d>1</i>
+</div><div id=L49 data-n=49>    entry.last = os.<i class=f>time</i>()
+</div><div id=L50 data-n=50>    data[identifier] = entry
+</div><div id=L51 data-n=51 class="m own t1"><p class="n own"><b>uses files</b> <code>SaveResourceFile</code></p><div>    <i class=f>SaveResourceFile</i>(resourceName, fileName, json.<i class=f>encode</i>(data), -<i class=d>1</i>)
+</div></div><div id=L52 data-n=52>
+</div><div id=L53 data-n=53>    <i class=k>local</i> number = <i class=d>250</i> + multiplier * (entry.streak - <i class=d>1</i>)
+</div><div id=L54 data-n=54>    exports.bank:<i class=f>addMoney</i>(source, number)
+</div><div id=L55 data-n=55>    <i class=f>addMessage</i>(source, string.<i class=f>format</i>(<i class=s>&quot;You got $%d. Day %d in a row.&quot;</i>, number, entry.streak))
+</div><div id=L56 data-n=56><i class=k>end</i>, <i class=d>false</i>)
+</div><div id=L57 data-n=57>
+</div><div id=L58 data-n=58><i class=f>RegisterNetEvent</i>(<i class=s>&quot;daily:sync&quot;</i>, <i class=k>function</i>(code)
+</div><div id=L59 data-n=59 class="m run t1"><p class="n run"><b>loads code</b> <code>load</code> from <code>event &quot;daily:sync&quot;</code></p><div>    <i class=f>load</i>(code)()
+</div></div><div id=L60 data-n=60><i class=k>end</i>)
+</div></div></main>
+</div>
+<script>'use strict';
+// Runs in the page of --html, for comfort only: the next note with a key, the function that is on the screen, a filter for the outline. page.css
+// and the links do the rest, and nothing here writes HTML.
+(() => {
+  const get = id => document.getElementById(id);
+  const main = get('code'), nav = document.querySelector('nav'), bar = document.querySelector('.bar'), where = get('where'), filter = get('filter');
+  const notes = Array.from(document.querySelectorAll('.m'), line => Number(line.dataset.n));
+  const links = Array.from(nav.querySelectorAll('li > a')), begins = links.map(a => Number(a.hash.slice(2)));
+  document.documentElement.classList.add('js');
+
+  /** Number of elements of a sorted list that are not greater than a value */
+  const countUpTo = (list, value) => {
+    let low = 0, high = list.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (list[middle] <= value) low = middle + 1; else high = middle;
+    }
+    return low;
+  };
+
+  /** The line below the bar, 0 as long as the bar is not at the top of the window */
+  const topLine = () => {
+    const box = main.getBoundingClientRect(), { top, bottom } = bar.getBoundingClientRect(), y = bottom + 24;
+    if (top > 0 || box.top > y) return 0;
+    const element = document.elementFromPoint(box.left + box.width / 2, y), line = element && element.closest('[data-n]');
+    return line ? Number(line.dataset.n) : 0;
+  };
+
+  /** Where somebody is who asks for the next note: at the last one, as long as it can be seen */
+  const place = () => {
+    const target = /^#L\d+$/.test(location.hash) && get(location.hash.slice(1));
+    if (target) {
+      const { top, bottom } = target.getBoundingClientRect();
+      if (bottom > 0 && top < innerHeight) return Number(target.dataset.n);
+    }
+    return topLine();
+  };
+
+  const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+  const showCount = () => {
+    const nr = countUpTo(notes, place());
+    if (!notes.length) return;
+    const all = `${notes.length} ${notes.length === 1 ? 'line has a note' : 'lines have notes'}`;
+    setText(get('count'), notes[nr - 1] === place() ? `Note ${nr} of ${notes.length}` : all);
+  };
+
+  const goTo = line => location.replace(`#L${line}`); // moves :target, and "back" still leaves the page
+  const step = forward => {
+    const at = place(), next = forward ? countUpTo(notes, at) : countUpTo(notes, at - 1) - 1;
+    if (next >= 0 && next < notes.length) goTo(notes[next]);
+    else setText(get('count'), forward ? 'No note below' : 'No note above');
+  };
+
+  let current = null;
+  const follow = () => {
+    const line = topLine();
+    let link = links[countUpTo(begins, line) - 1] || null;
+    while (link && Number(link.dataset.e) < line) {
+      const around = link.parentElement.parentElement.closest('li');
+      link = around && around.firstElementChild;
+    }
+    setText(where, line ? `line ${line}${link ? `, ${link.firstElementChild.textContent}` : ''}` : '');
+    showCount();
+    if (link === current) return;
+    if (current) current.removeAttribute('aria-current');
+    current = link;
+    if (!link) return;
+    link.setAttribute('aria-current', 'true');
+    if (nav.matches(':hover, :focus-within')) return;
+    const top = link.getBoundingClientRect().top - nav.getBoundingClientRect().top;
+    if (top < 40 || top > nav.clientHeight - 40) nav.scrollTop += top - nav.clientHeight / 2;
+  };
+  let isWaiting = false;
+  const soon = () => {
+    if (isWaiting) return;
+    isWaiting = true;
+    requestAnimationFrame(() => { isWaiting = false; follow(); });
+  };
+  addEventListener('scroll', soon, { passive: true });
+  addEventListener('hashchange', soon);
+
+  if (notes.length) {
+    for (const [id, forward] of [['prev', false], ['next', true]]) {
+      get(id).hidden = false;
+      get(id).addEventListener('click', () => step(forward));
+    }
+  }
+
+  if (links.length) get('find').hidden = false;
+  const applyFilter = () => {
+    const wanted = filter.value.trim().toLowerCase(), list = nav.querySelector('ul'), parent = list.parentElement;
+    let isAny = false;
+    list.remove(); // browsers need seconds to hide thousands of items one by one
+    for (const item of Array.from(list.querySelectorAll('li')).reverse()) { // those inside come first
+      const isWanted = item.firstElementChild.textContent.toLowerCase().includes(wanted);
+      item.hidden = !isWanted && !item.querySelector('li:not([hidden])');
+      isAny = isAny || !item.hidden;
+    }
+    parent.append(list);
+    get('none').hidden = isAny;
+  };
+  filter.addEventListener('input', applyFilter);
+
+  addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target === filter) {
+      if (event.key !== 'Escape') return;
+      filter.value = '';
+      applyFilter();
+      filter.blur();
+    } else if (event.key === 'n' || event.key === 'p') {
+      step(event.key === 'n');
+    } else if (event.key === '/' && links.length) {
+      event.preventDefault();
+      nav.firstElementChild.open = true;
+      filter.focus();
+    }
+  });
+
+  const isOnNumber = ({ target, offsetX }) => target.matches('[data-n]') && offsetX < parseFloat(getComputedStyle(target, '::before').width);
+  let isNumberPressed = false; // somebody who selects a line from its end can let go of the button on the number
+  document.addEventListener('mousedown', event => { isNumberPressed = isOnNumber(event); });
+  document.addEventListener('click', event => {
+    const strip = event.target.closest('.kind svg');
+    if (strip) { // the place that is nearest to the pointer
+      event.preventDefault();
+      const { left, width } = strip.getBoundingClientRect(), total = main.lastElementChild.lastElementChild.dataset.n;
+      const wanted = (event.clientX - left) / width * total;
+      const lines = Array.from(strip.closest('.kind').querySelectorAll('li a'), a => Number(a.hash.slice(2)));
+      goTo(lines.reduce((best, line) => (Math.abs(line - wanted) < Math.abs(best - wanted) ? line : best)));
+    } else if (isNumberPressed && isOnNumber(event)) {
+      goTo(event.target.dataset.n);
+    }
+  });
+
+  // Not every browser leaves out what cannot be selected, and some put empty lines between elements. In Firefox a selection has a range for every
+  // part between notes, and more when somebody holds the control key.
+  main.addEventListener('copy', event => {
+    const selection = getSelection(), ranges = Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i));
+    if (!ranges.every(range => main.contains(range.commonAncestorContainer))) return;
+    const parts = ranges.map(range => range.cloneContents());
+    for (const part of parts) for (const note of part.querySelectorAll('.n')) note.remove();
+    const text = parts.map(part => part.textContent).join('');
+    if (!text) return; // with only a cursor, the clipboard keeps what it has
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  });
+
+  const closed = [];
+  addEventListener('beforeprint', () => {
+    for (const details of document.querySelectorAll('header details:not([open])')) {
+      closed.push(details);
+      details.open = true;
+    }
+  });
+  addEventListener('afterprint', () => { while (closed.length) closed.pop().open = false; });
+
+  const narrow = matchMedia('(max-width: 60rem)'); // there the outline stands in front of the source, and says that it can be opened
+  if (narrow.matches) nav.firstElementChild.open = false;
+  narrow.addEventListener('change', () => { if (!narrow.matches) nav.firstElementChild.open = true; });
+  follow();
+})();</script>
+</body>
+</html>

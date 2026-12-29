@@ -14,6 +14,7 @@ const RT = require('../lib/rt/runtime');
 const { chunkId } = require('../lib/rt/where');
 const { matcher } = require('../lib/rt/pattern');
 const { createHost } = require('../lib/verify/hosts');
+const { X } = require('../lib/verify/exec');
 const { Suite } = require('./harness');
 
 const suite = new Suite('generated code');
@@ -375,6 +376,7 @@ const EXPRESSION = /^(?:\\x[\da-f]{2}|\\[1-9]|\(\?(?:[:=!]|<[=!])|[()[\]^$|*+?-]
 
 function comparePatterns(label, patterns, text) {
   suite.test(`patterns: ${label}`, () => {
+    X.fuel = Infinity; // the mock host counts steps for whoever uses its library
     for (const pattern of patterns) {
       const [got, wanted] = FINDS.map(find => found(find, text, pattern));
       if (got !== wanted) throw new Error(`${JSON.stringify(pattern)} in ${JSON.stringify(text).slice(0, 40)} gives ${got}, expected ${wanted}`);

@@ -134,6 +134,18 @@ expect('a guard in front of closing', 'r1 = config; r2 = F1[r1]; close r1; retur
   [['upvalue', 1, 0], ['give', 1]],
   [['global', 1, 'config'], ['closure', 2, 1, 1], ['closeAny', 1], ['give', 2]]);
 
+// an interpreter that was in a virtual machine itself: `for _, cells in lists do` came back as what that machine did for it
+const WRITTEN_OUT = `local iterator, list = lists, nil
+  if type(lists) == "table" then
+    local meta = getmetatable(lists)
+    if meta and meta.__iter then iterator, list = meta.__iter(lists) else iterator, list = next, lists end
+  end
+  for _, cells in iterator, list do`;
+HANDLERS.closeWrittenOut = HANDLERS.close.replace('for _, cells in next, lists do', () => WRITTEN_OUT);
+expect('closing with an iteration that is written out', 'r1 = config; r2 = F1[r1]; close r1; return r2; r1 = up1; return r1',
+  [['upvalue', 1, 0], ['give', 1]],
+  [['global', 1, 'config'], ['closure', 2, 1, 1], ['closeWrittenOut', 1], ['give', 2]]);
+
 expect('a global whose key is no name', 'r1 = print; getfenv()[35998] = print; r2 = getfenv()[35998]; r3 = getfenv()["not a name"]; return r2',
   [['global', 1, 'print'], ['setglobal', 1, 35998], ['global', 2, 35998], ['global', 3, 'not a name'], ['give', 2]]);
 

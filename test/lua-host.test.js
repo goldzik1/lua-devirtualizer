@@ -29,6 +29,40 @@ suite.test('string.rep and math.log of LuaJIT take the argument that Lua 5.1 ign
     suite.check(`runtime ${host}`, value === wanted, value);
   }
 });
+suite.test('tonumber with a base is strtoull of C, or the loop that Lua 5.3 has instead', () => {
+  const source = `local out, long = {}, ("f"):rep(20)
+    for i, text in ipairs({ "+ff", " 0xfF ", "0x", long, "-" .. long, "-1", "\\1601", "0x1p4" }) do
+      local n = tonumber(text, i < 8 and 16 or 36)
+      out[i] = n and string.format("%.0f", n) or "nil"
+    end
+    return table.concat(out, " ") .. " " .. tostring((pcall(tonumber, 10, 16)))`;
+  const largest = '18446744073709551616', old = `255 255 nil ${largest} ${largest} ${largest} nil 1541848 true`;
+  for (const [host, wanted] of Object.entries({ roblox: old, lua51: old, lua54: '255 nil nil -1 1 -1 nil 1541848 false' })) {
+    const printed = trace(`print((function() ${source} end)())`, { host, calls: 1 }).events.map(e => format(e)).join();
+    suite.check(`mock host ${host}`, printed === `print: ${wanted}`, printed);
+    const [value] = new Runtime(host).load(source)();
+    suite.check(`runtime ${host}`, value === wanted, value);
+  }
+});
+suite.test('numeric loops over integers that a double does not hold, and up to NaN', () => {
+  const source = `local out = {}
+    local function add(i) out[#out + 1] = string.format("%d", i) return #out > 20 end
+    for i = math.maxinteger - 1, math.maxinteger do if add(i) then break end end
+    for i = 0x7ffffffffffffffe, math.huge do if add(i) then break end end
+    for i = math.mininteger + 1, math.mininteger, -1 do if add(i) then break end end
+    for i = 9007199254740991, 9007199254740993 do if add(i) then break end end
+    for i = 1, math.maxinteger, 4611686018427387904 do if add(i) then break end end
+    for i = 1, 0/0 do if add(i) then break end end
+    return table.concat(out, " ")`;
+  const wanted = '9223372036854775806 9223372036854775807 9223372036854775806 9223372036854775807 -9223372036854775807 -9223372036854775808 '
+    + '9007199254740991 9007199254740992 9007199254740993 1 4611686018427387905';
+  for (const host of ['lua54', 'fivem']) {
+    const printed = trace(`print((function() ${source} end)())`, { host, calls: 1 }).events.map(e => format(e)).join();
+    suite.check(`mock host ${host}`, printed === `print: ${wanted}`, printed);
+    const [value] = new Runtime(host).load(source)();
+    suite.check(`runtime ${host}`, value === wanted, value);
+  }
+});
 suite.test('a function with two names is called by the one that every host knows', () => {
   const [gmatch, sameMatch, fmod, sameMod] = new Runtime('luajit').load('return string.gmatch, string.gfind == string.gmatch, math.fmod, math.mod == math.fmod')();
   suite.check('string.gmatch', gmatch.lname === 'string.gmatch' && sameMatch, gmatch.lname);
@@ -81,7 +115,7 @@ suite.test('what a protection asks about the stack while it starts', () => {
     print(debug.getinfo(100), debug.setmetatable(t, { __index = { a = 1 } }) == t, t.a, debug.setmetatable(nil, nil))
     print(debug.getlocal(1, 2147483648), debug.setlocal(1, 2147483648, 1))
   `;
-  const { events } = trace(source, { host: 'lua', calls: 0 }, host => { host.loading = true; });
+  const { events } = trace(source, { host: 'lua', calls: 0 }, host => { host.starting = true; });
   const got = events.map(e => format(e)).join('\n');
   const wanted = "print: 2 3 Script nil C [C] true\nprint: false invalid argument #2 to 'getinfo' (invalid option)\nprint: nil true 1 nil\nprint: nil nil";
   suite.check('events', got === wanted, `expected ${JSON.stringify(wanted)}, got ${JSON.stringify(got)}`);

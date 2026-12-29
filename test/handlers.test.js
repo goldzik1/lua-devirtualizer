@@ -1361,6 +1361,25 @@ expect('the same with two tests, and the first one came out false', interpreter(
   ['give', 1], ['invalid'],
 ]), 'r1 = hour; if not (r1 < 5); else; return r1; if not (r1 < 12); else; r1 = 0; r1 = 8; return r1');
 
+// `hour` is 7 when the closure is made, which explains the jump by hour // 64 as well. It is no key: the function is called with other hours, too.
+suite.test('a number in a variable of the author where two tests explain the jump', () => {
+  const source = interpreter({
+    ...TESTS, upvalue: CIPHER.upvalue, copy: 'R[A[pc]] = R[B[pc]]',
+    close: CIPHER.close, call: 'R[A[pc]] = R[B[pc]]()', print: 'getfenv().print(R[A[pc]])',
+  }, [
+    ['upvalue', 1], ['below', 1, 5, 4], ['constant', 2, 'night'], ['give', 2],
+    ['below', 1, 12, 11], ['copy', 3, 1], ['divide', 3, 64], ['add', 3, 9], ['jump', 3], ['constant', 2, 'morning'], ['give', 2],
+    ['constant', 2, 'day'], ['give', 2],
+  ], [
+    ['constant', 1, 7], ['close', 2, 1, 1], ['call', 3, 2], ['print', 3],
+    ['global', 1, 'clock'], ['call', 3, 2], ['print', 3], ['constant', 1, 3], ['call', 3, 2], ['print', 3], ['give', 1],
+  ]);
+  const globals = RT.mkGlobals(), recovered = exportProgram({ main: RT.compile(parse(source), globals)()[0], globals });
+  const gaps = Object.values(recovered.fns).flatMap(f => f.failures.map(x => x.msg)), start = 'clock = 20';
+  const wanted = runSource(`${start} ${source.replace('return maker(P[2], {})', 'maker(P[2], {})()')}`), got = runProgram(recovered, start);
+  if (gaps.length || wanted.out !== 'morning\nday\nnight' || !same(wanted, got)) throw new Error(`${gaps.join('; ')} ${firstDifference(wanted, got)}`);
+});
+
 // The author asks such things as well, `elseif hour >= 15 and hour < 21` behind `if hour >= 21`, and he wants to read what he wrote.
 const ABOVE = { ...TESTS, above: 'if R[A[pc]] > B[pc] then pc = C[pc] end' };
 expect('a function without gaps keeps a test whose answer follows from one that came out false', interpreter(ABOVE, [

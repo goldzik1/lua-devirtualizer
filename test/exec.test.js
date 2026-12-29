@@ -45,6 +45,27 @@ expect('the bounds of a loop are all evaluated before one of them is refused', `
   for i = "1", limit(), "1" do print(i) end`,
 "limit\nfalse Script:4: invalid 'for' initial value (number expected, got string)\n"
   + "limit\nstep\nfalse Script:5: invalid 'for' step (number expected, got string)\nlimit\n1\n2");
+suite.test('functions of the engine with numbers that no integer can hold', () => {
+  const host = createHost('roblox', { steps: 1e6 });
+  host.run(host.compile(`
+    local r = Random.new(5)
+    print(r:NextInteger(1, 10), r:NextInteger(1, math.huge) <= 1, pcall(r.NextInteger, r) == false)
+    print(Random.new(1/0):NextInteger(1, 10), Random.new(0/0):NextInteger(1, 10))
+    print(string.format("%d %d %x %x", 2^63, -2^70, 2^63 + 2048, 1/0), string.pack("<i8", 1/0):byte(-2, -1))
+    print((pcall(newcclosure, nil)), (pcall(setrawmetatable, {}, 5)))
+    local path = Instance.new("Path2D")
+    path.Parent = Instance.new("Frame")
+    print(path:GetPositionOnCurve(0.5), path:GetTangentOnCurve(0/0))`, 'Script'));
+  const got = host.events.filter(e => e.kind === 'print' || e.kind === 'error').map(e => e.args[0]).join('\n');
+  // the numbers of Random are those the evaluator computes, see lib/vm/engine.js
+  const wanted = `7 true true
+8 3
+-9223372036854775808 -9223372036854775808 8000000000000800 8000000000000000 0 128
+false false
+{0, 0}, {0, 0} 0, 0`;
+  suite.check('output', got === wanted, `expected ${JSON.stringify(wanted)}, got ${JSON.stringify(got)}`);
+});
+expect('1 to any power, as in C', 'print(1^(1/0), 1^(0/0), (-1)^(-1/0), math.pow(1, 1/0), (0/0)^0, (-8)^(1/3) ~= (-8)^(1/3))', '1 1 1 1 1 true');
 expect('next after the last key was removed', `
   local t = { a = 1 }
   for k in next, t do t[k] = nil end

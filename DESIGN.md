@@ -3,7 +3,7 @@
 This document explains how the tool works and what its parts expect from each other. It is for people who want to change it.
 
 - Input: one script whose code runs on an embedded virtual machine, as Luraph makes them, for any host (Roblox, FiveM, LuaJIT, plain Lua).
-- Output: what the script reaches outside of itself (`--inspect`), or its source in readable form, without the virtual machine.
+- Output: what the script reaches outside of itself (`--inspect`), or its source in readable form, without the virtual machine, also as a page that shows both (`--html`).
 - Plain Node.js, no npm dependencies, no native code, no settings per build.
 
 ## The idea
@@ -15,12 +15,15 @@ The result is a control flow graph with ordinary Lua operations on registers. Fr
     file -> parts -> parser -> run the loader -> main closure of the program    lib/vm/source.js, parts.js, load.js, bootstrap.js, lib/lang, lib/rt
          -> partial evaluation -> Program IR                                    lib/vm/pe (v13 and later), lib/vm/records (v1 to v12), lib/vm/lift.js
          -> variables, loops, expressions, statements                           lib/dec
+         -> protected programs inside of this one: the same steps again         lib/inside.js, lib/vm/nested.js, texts.js
          -> without protection, readable, with names                            lib/dec/cleanup.js, idioms.js, names.js
          -> source text                                                         lib/lang/printer.js
          -> a last look: can the host load it, is it free of the interpreter?   lib/check.js
+         -> optional: what does it reach outside of itself?                     lib/inspect
          -> optional: run the original and the result, compare                  lib/verify
+         -> optional: the result and all that is known about it as a page       lib/page
 
-`lib/pipeline.js` calls these steps in this order. `lib/cli` is the command line around it.
+`lib/pipeline.js` calls these steps in this order, up to the last look. `lib/cli`, the command line around it, calls the optional ones.
 
 ## Directories
 
@@ -32,12 +35,13 @@ The result is a control flow graph with ordinary Lua operations on registers. Fr
 | `lib/ir` | Definition of the Program IR with a validator and JSON, and an interpreter for tests. |
 | `lib/dec` | Decompiler, clean-up, readable shapes, names. |
 | `lib/verify` | Mock hosts, recording of what a script does, comparison of two runs. |
-| `lib/inspect.js` | `--inspect`: lists the places where the readable script loads code, sends requests, uses files or runs commands. |
 | `lib/cli` | Arguments, a process per script (V8 ends the whole process when a heap is full), console output, report. [docs/command-line.md](docs/command-line.md) describes it for users. |
+| `lib/inspect` | What a script reaches outside of itself: `--inspect`, and the notes of the page. See "Inspection". |
+| `lib/page` | The page of `--html`: a tokenizer that takes every text, the outline, and HTML that text of a script cannot leave. `page.css` and `browser.js` are put into every page, with their hashes in its Content-Security-Policy. |
 | `lib/sandbox.js` | Starts the processes in which code of a script runs, with few rights. See "Restricted processes". |
 | `test` | Tests that need nothing from outside. `test/vmgen` generates protected scripts. |
 | `test/bench` | Measurements, see "Checking the results". |
-| `dev` | Tools to look into a single sample: `dump.js` (residual graphs, IR as JSON), `code.js` (working form of the decompiler), `fuzz.js` (IR against text). |
+| `dev` | Tools to look into a single sample: `dump.js` (residual graphs, IR as JSON), `code.js` (working form of the decompiler), `fuzz.js` (IR against text), `functions.js` (the functions of the original against those of the result). `example.js` writes the files in `example/` again. |
 
 ## Loading
 
@@ -45,11 +49,11 @@ The result is a control flow graph with ordinary Lua operations on registers. Fr
 
 `lib/vm/origin.js` decides whether a script is Luraph's at all. The header does not count. What counts is a string constant with the marker of the encrypted program, in the file or in a stage that it unpacks. Without it the script is refused, as a rule before anything of it runs: the tool is only tested with interpreters of this kind. The names of other protectors are only there for the message.
 
-`lib/vm/parts.js` splits a file into its parts. Usually there is one. Some files contain several protected programs, or ordinary statements beside the program. Every part is loaded and evaluated on its own, and the result is one script again.
+`lib/vm/parts.js` splits a file into its parts. Usually there is one. Some files contain several protected programs, or ordinary statements beside the program. Every part is loaded and evaluated on its own, and the result is one script again. When statements of the author stand around a loader, not only beside it, the file is a program with another one inside, see below.
 
 `lib/vm/load.js` runs the script in our own runtime the way its host would: unpacking stages, the deserialiser, checks of the host, the maker of closures. It recognises an interpreter by its dispatch loop, never by names. The run stops when the first closure of an interpreter is called with the arguments of the script. That closure is the program, a wrapper that starts it (`wrapper.js`), or a prologue in front of it. Nothing of the program itself is executed. Globals that the loader has set by then are kept, because a program can ask for them: `globalsSet()` writes the assignments down, and the result begins with those whose name occurs in the program.
 
-The host is not known in advance. The loader tries those whose grammar fits. Later, `lib/vm/hosts.js` looks at the names the program reads and corrects the choice.
+The host is not known in advance. The loader tries those whose grammar fits. Later, `lib/vm/hosts.js` looks at the names the program reads and corrects the choice. Roblox is not the only program that runs Luau: a script that was made for another one may hang on purpose where it finds `game`, so a script that does not come to its end on Roblox is tried without the objects of the engine as well.
 
 From v14.6 on the program may not exist before the script has looked at its host. `lib/vm/bootstrap.js` therefore runs the original in the mock host of `lib/verify` until the program is about to start. Then it moves everything the program can reach over to the runtime of the loader. How it recognises the program: the script is started with an argument nobody else has, and the program is the function of the VM that receives it and whose code did not exist when the prologue began. If the program is not reached, the report says why, and whether the prologue read the date or asked the network.
 
@@ -78,7 +82,7 @@ Values:
 - Values of the script are calculated with the operators of its host, never with those of JavaScript, because Lua 5.3 and FiveM have integers. The interpreter itself often uses floats as positions: `plainKey` makes `t[3.0]` the same as `t[3]`, and `isNumber` says whether a number is known.
 - `open.js`: lists of unknown length, as in `f(a, g())`. The interpreter copies them in loops, and the loop body is run once for all values.
 - `places.js`: every value is computed once. If two places hold it, it gets a variable.
-- `host.js`, `objects.js`, `hostvalues.js` and `../engine.js`: built-in functions, and the values of the game engine that opaque constants are made of, with the rounding of the engine.
+- `host.js`, `objects.js`, `hostvalues.js` and `../engine.js`: built-in functions, and the values of the game engine that opaque constants are made of, with the rounding of the engine. A call of the program whose result depends on the host or on the processor, such as `string.format("%d", math.huge)`, is not computed.
 - `facts.js`: what a condition says about an unknown value. Behind `if math.abs(x) < 2^53` some opaque conditions can be decided. What follows from a condition that was false, or from one whose result waited in a register for its branch, is only used in functions that have gaps without it: authors ask twice as well (`elseif hour >= 15 and hour < 21` behind `if hour >= 21`), and their tests must not get lost.
 - `liveness.js`: which variables of the interpreter are read later. The others are no part of the state.
 
@@ -93,17 +97,19 @@ Some things need more than one function at a time:
 
 When the evaluator cannot go on, the block ends with `unknown` and the reason. Such a function counts as incomplete, and the output shows an `error("devirtualizer: ...")` at that place. Nothing is guessed and nothing is left out silently.
 
+The time is limited, for every function and for the whole program, and it can be up at any moment. What was found out until then stays if it is right for everything that may arrive at that place. `Explorer.cutOff` makes gaps of the others: instructions nobody has reached yet, and those that were to run again because less is known there than their code relies on. What a function that was cut off does behind its gaps is not known to those that share variables with it. A function waits while the ones it creates are evaluated, so the last part of the time is kept for it: without the main function there is no result.
+
 ### Interpreters of v1 to v12
 
 These versions run the bytecode of Lua 5.1 with other opcode numbers. There are no opaque constants, no flattening and no code that changes itself, so `lib/vm/records` needs only one state per instruction. That keeps the loops and constants of the author as they were.
 
-- `shape.js` recognises them: instructions are records, and a jump adds to the position (`pc = pc + sBx`). Versions from v13 on can use records as well but jump to absolute positions (`pc = ins[7]`). The choice is made before anything runs, because running a script for the wrong evaluator would change it. If this evaluator leaves a gap, the general one tries the script too, and the result with more complete functions is taken.
-- `function.js`: what a VM function does before its dispatch loop runs for real, twice, with 24 and with 27 marked arguments. Whatever differs between the two runs depends on the arguments. v1 to v3 have the loop in the VM function itself, so `separate.js` moves it into a function of its own before the script starts.
+- `shape.js` recognises them: instructions are records, and a jump adds to the position (`pc = pc + sBx`). Versions from v13 on can use records as well but jump to absolute positions (`pc = ins[7]`). The choice is made before anything runs, because running a script for the wrong evaluator would change it. If this evaluator leaves a gap, the general one tries the script too with the time that is left, and the result with more complete functions is taken.
+- `function.js`: what a VM function does before its dispatch loop runs for real, twice, with 210 and with 213 marked arguments, more than a function can have parameters. Whatever differs between the two runs depends on the arguments. v1 to v3 have the loop in the VM function itself, so `separate.js` moves it into a function of its own before the script starts.
 - `machine.js` executes the source of the interpreter on what is known. Closing a captured register works without knowing how a version does it: the interpreter's own loop runs on a model with one cell per captured register, and those whose cell was replaced are closed. Whether globals come through a proxy that also reads decoy names is found out by an experiment: a global that is set for a moment has to be visible through it.
 
 ### Functions outside of the VM
 
-Functions the author kept out of the VM (`LPH_NO_VIRTUALIZE`) stand as ordinary Lua functions in the source of the interpreter. `native.js` keeps their syntax tree and replaces the accesses to the interpreter's cells by upvalues. One that walks through a list in an endless loop (`local v = list[i] i = i + 1`) begins like an interpreter; the table the loop reads tells them apart: the code of an interpreter is a table of its own, the list a variable of the program. In v15 Luraph's compiler has worked on them, too: `helpers.js` finds out what the helper functions they call do, by looking at their source and trying them, and `native-simplify.js` undoes that work.
+Functions the author kept out of the VM (`LPH_NO_VIRTUALIZE`) stand as ordinary Lua functions in the source of the interpreter. `native.js` keeps their syntax tree and replaces the accesses to the interpreter's cells by upvalues. One that walks through a list in an endless loop (`local v = list[i] i = i + 1`) begins like an interpreter; the table the loop reads tells them apart: the code of an interpreter is a table of its own, the list a variable of the program. What is still empty in the interpreter when the function is made will be filled later, so the function is not kept. The list of captured values is complete, though: an empty place there is a variable without a value. In v15 Luraph's compiler has worked on them, too: `helpers.js` finds out what the helper functions they call do, by looking at their source and trying them, and `native-simplify.js` undoes that work.
 
 ### From the graph to the IR
 
@@ -190,6 +196,37 @@ Three steps on the AST follow:
 
 A bug in one of these passes must not cost the user the whole script. A function the evaluator or the decompiler fails on becomes a gap. The three steps on the AST consist of smaller ones that keep the program as it is, so `steps.js` leaves out the one that failed, for the function it failed on, and starts again from the tree as it was. The report calls such a result incomplete and names the error. Only `lib/pipeline.js` asks for this, with `onError`; tests that call a pass themselves get the exception.
 
+## Programs inside of programs
+
+An author can protect a script that was protected before, with a few statements in front of it for example. The program then holds the loader of another one: decompiled like everything else, or as it was if he kept it out of the VM. What makes it a loader is that it brings an encoded program and something that can run it, an interpreter or `loadstring` (`lib/vm/loaders.js`).
+
+`lib/vm/nested.js` looks for the calls that start such programs, in the tree of the decompiler and before the clean-up, which would change the code of a loader. It goes through all calls that an encoded text has to do with and gives those that could be the start to `load()`: the call, with the statements in front of it that make or change its variables, on one line because loaders compare the lines their errors come from. The other statements do not run, whatever they do to the globals. A loader needs the libraries and nothing else, so one that depends on a global of the script is not tried. The call of a name that no script can have takes the place of the loader, and what only the loader needed goes. A loader can have another one in its own source, in a function that was kept out of its VM. That one belongs to the program of the outer one, which has to be found first: `outerFirst()`.
+
+A file that does nothing but start a script in a text, `loadstring("...")()`, is read as that script, see `unpacked()` in `lib/pipeline.js`. When other statements stand around it, the program is taken out of them as described above.
+
+`lib/inside.js` gives the programs that were found to the evaluator and the decompiler, in the time that is left, and looks into them as well. After the clean-up `putIn()` writes the statements of each where its call was. They get a function of their own only if that makes a difference: for what they return, their arguments, their variables. When a program cannot be started, its loader stays in the result as it is, and the report says why it is missing.
+
+A protected script can also stand in a text that the program hands to `loadstring`. `lib/vm/texts.js` finds such constants after the clean-up. Each goes through the pipeline like a file of its own and becomes the source of its script. The call of `loadstring` stays: the script may get an environment, or run later, or not at all. When the program does something else with the text as well, compares it or writes it to a file, the text has to stay what it is, and the report says that.
+
+Some files are not protected themselves and still hold a whole loader: in a function, in a branch, or behind statements that replace something the loader uses. `besideLoader()` tells them from the usual file, which has nothing in it but a loader. The statements of such a file take the place of the outer program and stay what they are, and the programs are taken out of them in the same way. If that is not possible, for example because a statement of the author makes a part of the encoded text, the file runs up to its first program as usual, and the report says that the statements around it are missing in the result.
+
+## When the time is up
+
+A script can take longer than anybody wants to wait, and a result with gaps that comes in time is worth more than none. `until` in `lib/rt/clock.js` holds the moment by which the work has to be done. Nothing is stopped from outside, because half of a step may be wrong code. Whatever can take long asks the clock itself: the runtimes every four million steps, the evaluators in front of an instruction, the decompiler in front of a function, `steps.js` in front of a step. What there is no time for becomes a gap or stays the way it is, and the report says that the time was up.
+
+Every phase leaves a part of the time it finds to the ones behind it (`RESERVED` in `lib/pipeline.js`), so that what the evaluator has found out is written as well. A new pass has to look at the clock if it can run for more than a moment on a large script. `test/limits.test.js` lets the time run out at any place of the way. When the limit is over all the same, `lib/cli/worker.js` ends the process of the script, and there is no result.
+
+## Inspection
+
+`lib/inspect` says what a script reaches outside of itself. It reads the text of the result, or of a script without protection. Nothing runs for this.
+
+- `index.js` goes through the tree and looks up the functions of the hosts by their path and methods by their name. `paths.js` makes the paths: `http.request` is the path of `http.request`, of `_G.http["request"]` and of a variable that holds this function. It says which name a value has for sure, for the origins, and which names it can have, for the list. `inner.js` finds the constant texts that loaders get. They are looked at together with the script around them, because both have the same global variables; texts for the next server are scripts for themselves.
+- `origin.js` says where loaded code comes from. It goes backwards from what the loader gets. `calls.js` finds that, also when the loader itself was handed on. `values.js` says which expressions give a value its content: through variables, fields, `pcall` and functions of the script with their arguments. `flow.js` knows which assignments count at a place, `tables.js` whether the script shows everything that is assigned to a field or a global variable, and `closed.js` whether a value is made from texts of the script alone.
+- Somebody judges a script by these answers, so a wrong one is worse than none. When one of the possible values is not known, there is no answer. And no text of the script may look like one: names are quoted, and so are addresses that contain a space or a quote.
+- A question may only take so many steps, and so may all questions of a script together. A search without that limit would not come to its end in some scripts.
+
+`lib/cli/worker.js` calls it in the restricted process of the script. With `--html` the result is safe before the search begins: if the search fails, only the list is missing.
+
 ## Mock hosts
 
 `lib/verify` runs scripts, protected or not, and records what they do. The bootstrap uses it to run a script up to the point where its program begins, `--verify` and the tests to compare two scripts.
@@ -199,7 +236,7 @@ A bug in one of these passes must not cost the user the whole script. A function
 - `roblox/` models the Roblox engine: instances, types, the layout of GUI objects, and functions of script executors.
 - `generic.js` is the host for FiveM, LuaJIT and plain Lua. Threads, waiting, events and modules are modelled. Everything else is made up from the way it is reached and recorded (`invented.js`, `unknown.js`), so two scripts that do the same see the same world.
 - Several *worlds* give different answers to what a host can only guess, so that more branches run. `source.js` and `hints.js` take values from what the script compares things with.
-- `start.js` finds the beginning of the program in the original, because loader and prologue are not part of its behaviour.
+- `start.js` finds the beginning of the program in the original, because loader and prologue are not part of its behaviour. A program inside of the program begins somewhere in the middle of the recording. There the functions that are running tell what its protection does, and those events are left out, in the original and in a result that still holds the loader. Files that are more than the loader of one program are compared in the same way.
 - Scripts look at their own form as well: the line a call is in, names of functions, tracebacks. Under the VM these are those of the interpreter. In a comparison the recovered script finds all its code in one line, and both sides get the same names and tracebacks if the script asks for them, because authors test the lines and make checksums of the rest. The protection of v14.9 and later looks at names and tracebacks itself while the program runs, so its other scripts see the real ones.
 - `trace.js` runs a script and returns its events. `diff.js` compares two such lists, and `compare.js` does both.
 
@@ -220,6 +257,7 @@ This is a second line of defence and no wall, see "Safety" in the [README](READM
 ## Checking the results
 
 - `deob.js --verify` and `lib/verify/run.js --diff` run the original and the result in the same mock host. They compare all calls, assignments, output and errors, and say where two runs differ first.
+- `dev/functions.js` compares the original with the result function by function. Both scripts run in the mock host first. Then every function they have created is called six times with made-up arguments, and for each function of the result the tool looks for one of the original that does the same. This reaches handlers that never fire in the mock host. A difference is a place to look at and no proof: functions keep what earlier calls have changed, and the original has the functions of its protection as well.
 - `dev/fuzz.js` compares the IR of single functions with their final text in many invented worlds. This also reaches code that a normal run does not. With `--script` it compares the original with the IR.
 - `test/vmgen` compiles known sources and protects them with a randomised interpreter in the style of v1 to v12, v14 or v15. `test/recover.test.js` recovers them and compares their behaviour with that of the source.
 - `test/leaks.test.js` walks through everything a script can reach in the mock hosts and asks it for the names that objects of JavaScript have by themselves, `test/prototype-names.test.js` recovers scripts that use them, and `test/generated-code.test.js` checks that no text of a script leaves its place in the code we generate.
@@ -238,6 +276,6 @@ This is a second line of defence and no wall, see "Safety" in the [README](READM
 - When something cannot be recovered, say so in the output and in the report. A wrong statement is worse than an honest gap.
 - Variables can be made from themselves, also in a circle: `code = decode(code)` in a loop, or `next = list[2]` and `list = { next() }`. Code that goes from a variable to its values has to notice where it has been before, and a question asked on the way there has to know about it as well.
 - A fix for one script often breaks another one. Run all tests.
-- Do not commit scripts of other people, neither protected nor recovered ones. They belong to their authors. Small scripts written for a test stand in the test itself or in `test/names/handwritten`.
+- Do not commit scripts of other people, neither protected nor recovered ones. They belong to their authors. Small scripts written for a test stand in the test itself or in `test/names/handwritten`, the one for the documentation in `example`.
 - No dependencies. Plain CommonJS, normal line lengths, comments that say why.
 - Facts and algorithms taken from other projects are credited where they are used.

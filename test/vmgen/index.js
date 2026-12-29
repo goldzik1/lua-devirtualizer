@@ -9,6 +9,7 @@
  *     features  { name: value } fixes features of the style that are otherwise drawn from the seed
  *     base      'random' (default) or 'plain': features not mentioned take their simplest value
  *     readable  identifiers show what they are for
+ *     In the styles v14 and v15 LPH_NO_VIRTUALIZE(function ... end) keeps a function out of the virtual machine.
  *   plan(options) -> { style, host, features }    what generate would choose
  *   STYLES[style].FEATURES                        name -> { values, doc }, the first value is the simplest one
  */

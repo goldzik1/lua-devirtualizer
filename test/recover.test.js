@@ -135,13 +135,57 @@ const REPAIRED = [
     source: 'for cluster in utf8.graphemes("ab") do print(cluster) end\nfor place, code in utf8.codes("ab") do print(place, code) end\nprint(utf8.char(97), utf8.len("ab"))',
     style, host: 'luau', seed: 2, expect: { text: ['utf8.graphemes("ab")', 'utf8.codes("ab")', '("a", 2)'] },
   })),
+  {
+    title: 'unpack with a range that no interpreter would ask for',
+    source: `
+      local t = { 1, 2, 3 }
+      print(select("#", unpack(t, 1, 5000)))
+      print((pcall(function() return unpack(t, math.huge, math.huge) end)), (pcall(function() return unpack(t, 1, math.huge) end)))`,
+    style: 'v14', host: 'luau', seed: 2, expect: { text: ['unpack(', ', 1, 5000)'] },
+  },
+  {
+    title: 'values of the engine that are asked for something odd',
+    source: `
+      print(Random.new(5):NextInteger(1, 10), Random.new(5):NextInteger(1, math.huge), Random.new(5):NextInteger())
+      print(Random.new(5):NextNumber(1), Rect.new(UDim2.new(), UDim2.new()).Min, Rect.new(4).Max.X)`,
+    style: 'v14', host: 'luau', seed: 2,
+    expect: {
+      text: ['print(7, Random.new(5):NextInteger(1, math.huge), Random.new(5):NextInteger())',
+        'print(Random.new(5):NextNumber(1), Rect.new(UDim2.new(), UDim2.new()).Min, Rect.new(4).Max.X)'],
+    },
+  },
   // nothing tells that these are not scripts for Roblox, where the results are others
   ...['lua51', 'luajit', 'luau'].map(host => ({
     title: `results that depend on the host are not computed (${host})`,
     source: `
       print(string.rep("ab", 3, "-"), math.log(8, 2), tostring(1e15), tostring(0.1 + 0.2), tostring(2^53))
-      print(string.rep("ab", 3), math.log(1), tostring(12.5), tostring(12345678901234))`,
-    style: 'v15', host, seed: 2, expect: { text: ['string.rep("ab", 3, "-")', 'math.log(8, 2)', 'tostring(', '"ababab", 0, "12.5", "12345678901234"'] },
+      print(string.rep("ab", 3), math.log(1), tostring(12.5), tostring(12345678901234))
+      print(tonumber("-1", 16), tonumber("FFFFFFFFFFFF", 16.5), tonumber("FFFFFFFF", 16), tonumber("-5", 10))
+      print((pcall(function() return tonumber("FFFFFFFFFFFF", 1/0) end)))`,
+    style: 'v15', host, seed: 2,
+    expect: {
+      text: ['string.rep("ab", 3, "-")', 'math.log(8, 2)', 'tostring(', '"ababab", 0, "12.5", "12345678901234"',
+        'print(tonumber("-1", 16), tonumber("FFFFFFFFFFFF", 16.5), 4294967295, -5)'],
+    },
+  })),
+  {
+    title: 'distances and positions that are odd numbers',
+    source: 'print(bit32.arshift(-1, 2^31), string.sub(2^40, 1, 3), bit32.replace(5, 0xFFFFFFFF, 0, 8), ("abc"):byte(1.5, 3))',
+    style: 'v14', host: 'luau', seed: 2, expect: { text: ['print(bit32.arshift(-1, 2147483648), "109", 255, 97, 98, 99)'] },
+  },
+  // C makes an integer of a number that does not fit into one as the processor likes
+  ...['lua51', 'luajit', 'luau'].map(host => ({
+    title: `results that depend on the processor are not computed (${host})`,
+    source: `
+      print(string.format("%d hours", math.huge), string.format("%s %x", 1, 2^70), string.format("%d", 0/0))
+      print(("text"):sub(2, math.huge), ("a a"):gsub("a", "b", 2^40))
+      print(string.format("%d %.1f %s", 2^40, 2.5, math.huge), ("text"):sub(2, 100), (("a a"):gsub("a", "b", 1)), (select(2, 1, 2)))
+      print(select(2^40, 1, 2))`,
+    style: 'v15', host, seed: 2,
+    expect: {
+      text: ['string.format("%d hours", math.huge)', 'string.format("%s %x", 1, ', 'string.format("%d", ', 'string.sub("text", 2, math.huge)',
+        'string.gsub("a a", "a", "b", 1099511627776)', 'select(1099511627776, 1, 2)', '"1099511627776 2.5 inf", "ext", "b a", 2'],
+    },
   })),
 ];
 

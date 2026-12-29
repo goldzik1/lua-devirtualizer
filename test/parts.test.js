@@ -26,6 +26,8 @@ suite.test('what belongs together', () => {
   same('a loader of several statements', show(`${HEADER}local a = string.char local d = ${DATA} local function f(x) return a(x) end return f(d)`),
     'P: local a = string.char local d = "LPH" local function f(x) return a(x) end return f(d)');
   same('a loader that uses a global', show(`${HEADER}data = ${DATA} return run(data)`), 'P: data = "LPH" return run(data)');
+  same('variables of statements in front', show(`${HEADER}local n, old = 1, type type = old print(n) return run(${DATA})`),
+    'S: local n, old = 1, type type = old print(n) | P: return run("LPH")');
   same('a leftover of the loader', show(`${HEADER}local unused = select return run(${DATA})`), `P: local unused = select return run("LPH")`);
   same('no program', show('local a = 1 print(a) b = 2'), 'P: local a = 1 print(a) b = 2');
 });
@@ -72,6 +74,17 @@ suite.test('statements that somebody put in front of a program or into its loade
   same('number', String(second.report.added), '1');
   const third = recover(`${HEADER}${inside}\n;${generate('print("second")', { style: 'v14', seed: 7, host: 'luau' })}`);
   same('order with a second program', third.source.replace(/\s+/g, ' ').trim(), `${note} ${added} print("first") print("second")`);
+});
+
+// The code in front decides what the encoded program is, so it cannot be taken out of that. The file runs until the program starts.
+suite.test('code that the loader of a program depends on', () => {
+  const script = data => generate('print("first")', { style: 'v14', seed: 3, host: 'luau', base: 'plain' }).replace('"LPH', `${data} .. "LPH`);
+  const problem = 'the statements around the protected script in this file are missing here';
+  for (const text of [`local key = game and "" if not key then return end ${script('key')}`, script('(function() print("author") return "" end)()')]) {
+    const { source, report } = recover(text);
+    same('text', source.trim(), `-- There is a problem with this result: ${problem}\n\nprint("first")`);
+    same('report', `${report.problem}, ${report.incomplete} incomplete`, `${problem}, 1 incomplete`);
+  }
 });
 
 // A script can ask whether its loader has run: what the loader has set is a part of the program then.

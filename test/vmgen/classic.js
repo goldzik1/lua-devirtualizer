@@ -460,6 +460,7 @@ const DECOY_ENVIRONMENT = `(function()
       end)()`;
 
 function build({ program, host, features: f, stream, names }) {
+  if (program.protos.some(p => p.native)) throw new Error('vmgen: these versions have no functions outside of the virtual machine');
   const rng = stream('structure');
   const keys = { text: rng.range(1, 255), code: rng.range(1, 255) };
   const tags = {};

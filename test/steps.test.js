@@ -14,7 +14,9 @@ const { Assigner } = require('../lib/dec/names');
 const { Namer } = require('../lib/dec/naming/infer');
 const { Emitter } = require('../lib/dec/emit');
 const { Explorer } = require('../lib/vm/pe/explore');
+const { Search } = require('../lib/vm/nested');
 const { deobfuscate } = require('../lib/pipeline');
+const { until, TimeLimit } = require('../lib/rt/clock');
 const { generate } = require('./vmgen');
 const { Suite, runSource, same, firstDifference } = require('./harness');
 
@@ -57,6 +59,17 @@ suite.test('an error between the steps leaves the tree as it was', () => {
   expect('text', text, 'f(function() a() end) f(function() b() end) f(function() c() end) f(function() d() end) f(function() e() end)');
   expect('result', result, undefined);
 });
+suite.test('steps are left out when the time is up', () => {
+  const errors = [], ast = parse('a()'), step = name => () => { ast.main.body.push(parse(`${name}()`).main.body[0]); };
+  const result = inSteps(ast.main, step_ => {
+    step_('b', step('b'));
+    until(0, () => ['c', 'd'].forEach(name => step_(name, step(name))));
+    return 'finished';
+  }, e => errors.push(`${e instanceof TimeLimit}: ${e.message}`));
+  expect('text', flat(ast), 'a() b()');
+  expect('result', result, 'finished');
+  expect('errors', errors.join(), 'true: the time was up, see --timeout');
+});
 suite.test('without onError nothing is hidden', () => {
   for (const work of [() => emptied([3]), () => broken(PASSES.Control, 'function', fail, () => improve(parse('print(1)'), { dialect: 'luau' }))]) {
     let error = null;
@@ -87,12 +100,15 @@ const SOURCE = `
   for i = 1, 3 do print(add(i, 2)) end
   print(greet("x")) print(greet("you"))`;
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'deobf-steps-')), file = path.join(folder, 'script.lua');
+const protect = source => generate(source, { style: 'v14', seed: 3, host: 'luau', base: 'plain' });
 fs.writeFileSync(file, generate(SOURCE, { style: 'v14', seed: 3, host: 'luau' }), 'latin1');
 
-/** The script has to do the same with the broken method, and the report has to tell what is missing. */
-function survives(title, type, name, replacement, problem, isRight = () => true) {
+/** The script has to do the same with the broken method, and the report has to tell what is missing. code: a file with a protected script inside */
+function survives(title, type, name, replacement, problem, { isRight = () => true, code = null } = {}) {
   suite.test(title, () => {
-    const { source, report } = broken(type, name, replacement, () => deobfuscate(file)), wanted = runSource(SOURCE), got = runSource(source);
+    const script = code ? path.join(folder, 'inside.lua') : file;
+    if (code) fs.writeFileSync(script, code, 'latin1');
+    const { source, report } = broken(type, name, replacement, () => deobfuscate(script)), wanted = runSource(code || SOURCE), got = runSource(source);
     if (!same(wanted, got)) throw new Error(`${firstDifference(wanted, got)}\n${source}`);
     if (!problem.test(report.problem)) throw new Error(`problem: ${report.problem}`);
     expect('incomplete', report.incomplete, 1);
@@ -108,8 +124,8 @@ try {
     expect('problems', `${report.incomplete} ${report.problem} ${report.stack}`, '0 undefined undefined');
   });
   survives('names: one rule', Namer, 'variable', ([v], method, namer) => (v.role === 'num' ? fail() : method.call(namer, v)), /^a part of the choice of names was left out, internal error: made for the test \(test\/steps/,
-    source => !/\bv\d/.test(source));
-  survives('names: all of them', Assigner, 'choose', fail, /choice of names/, source => /\bv\d/.test(source));
+    { isRight: source => !/\bv\d/.test(source) });
+  survives('names: all of them', Assigner, 'choose', fail, /choice of names/, { isRight: source => /\bv\d/.test(source) });
   survives('idioms', PASSES.Control, 'function', ([f]) => { f.body.length = 0; fail(); }, /simplification/);
   survives('clean-up', Protection, 'exists', fail, /clean-up/);
   suite.test('a line end in the text of an error stays inside of the comment', () => {
@@ -118,6 +134,8 @@ try {
     if (!same(wanted, got)) throw new Error(`${firstDifference(wanted, got)}\n${source}`);
     expect('problem', /internal error: no name for "a \(test/.test(report.problem), true);
   });
+  survives('protected scripts inside', Search, 'learn', fail, /^a part of the search for protected scripts inside was left out/,
+    { code: protect(`print("outer") print((function(...) ${protect('print("inner", ...) return 2')} end)(1))`), isRight: source => /LPH/.test(source) });
   suite.test('a function that cannot be written is a gap', () => {
     const { source, report } = broken(Emitter, 'expr', ([e], method, emitter) => (e.t === 'str' && e.v === 'hello ' ? fail() : method.call(emitter, e)), () => deobfuscate(file));
     expect('functions', `${report.complete}/${report.functions}, ${report.incomplete} incomplete, ${report.failures.length} failure`, `${report.functions - 1}/${report.functions}, 1 incomplete, 1 failure`);

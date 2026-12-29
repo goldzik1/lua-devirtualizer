@@ -7,6 +7,7 @@ const { load, LoadError, hostsFor } = require('../lib/vm/load');
 const { readSource } = require('../lib/vm/source');
 const { parse, lex } = require('../lib/lang/parser');
 const RT = require('../lib/rt/runtime');
+const { until } = require('../lib/rt/clock');
 const { generate } = require('./vmgen');
 const { Suite } = require('./harness');
 
@@ -127,6 +128,29 @@ suite.test('a script that only looks whether there is an engine', () => {
   const test = 'if typeof(game) ~= "Instance" or type(game) ~= "userdata" or not workspace then while true do end end\n';
   const r = from(test + generate(SOURCE, { style: 'v14', host: 'luau', seed: 2 }), { limits: { ms: 5000 } });
   equal('game in the world of the evaluator', r.globals.game, undefined);
+});
+
+// Other programs run Luau as well. A script that was made for one of them may hang on purpose where it finds the engine.
+suite.test('a script that does not want to run on Roblox', () => {
+  const script = generate(SOURCE, { style: 'v14', host: 'luau', seed: 2 });
+  const tests = ['if game then while true do end end\n', 'if game then while true do local n = 1 end end\n', 'if game and game.PlaceId then while true do end end\n'];
+  for (const test of tests) {
+    const r = from(test + script, { limits: { ms: 1000 } });
+    RT.runtimeOf(r.globals).output = () => {};
+    equal(`${test}host`, r.profile, 'roblox');
+    equal(`${test}result`, RT.tostr(r.main('a', 'b')[0]), '42');
+  }
+});
+
+// Somebody waits for the result: the attempts on all hosts have to share the time that there is.
+suite.test('a script that hangs everywhere', () => {
+  const script = generate(SOURCE, { style: 'v14', host: 'lua51', seed: 1 }), hang = 'local n = 0 while true do n = n + 1 end\n';
+  // the second one is packed: whose work it is would only have turned out later
+  for (const text of [hang + script, `${hang} loadstring(${quoted(script)})()`]) {
+    const began = Date.now();
+    until(began + 1500, () => fails(text, /^the program could not be started: the loader was cut off \(the time was up, see --timeout\)/));
+    if (Date.now() - began > 4000) throw new Error(`${Date.now() - began} ms`);
+  }
 });
 
 // The protection derives its keys from such answers: a field too few and it decrypts garbage without end.
@@ -255,6 +279,24 @@ suite.test('methods of texts without parentheses', () => {
   equal('arguments of a call', read('return f"ab":upper(), f("ab")"cd":upper(), "ef":len()'), '1: return f"ab":upper(), f("ab")"cd":upper(), ("ef"):len()');
   equal('nothing to correct', read('return ("ab"):upper(), f"ab":upper()'), '0: return ("ab"):upper(), f"ab":upper()');
   fails('local a = "ab":upper()\nlocal = 5', /^syntax error in line 1: unexpected symbol near ':'/);
+});
+
+suite.test('has the loader set globals?', () => {
+  const script = generate(SOURCE, { style: 'v14', host: 'luau', seed: 2 });
+  equal('no', from(script).touched, false);
+  equal('a table', from('cache = {}\n' + script).touched, true);
+  equal('a function of the host', from('print = nil\n' + script).touched, true);
+});
+
+// Whoever looks for programs inside of a program has only a part of the time for each.
+suite.test('a time limit for all hosts together', () => {
+  const started = process.cpuUsage(), input = 'local n = 0 while true do n = n + 1 end\n' + generate(SOURCE, { style: 'v14', host: 'luau', seed: 2 });
+  try { from(input, { limits: { ms: 20000, totalMs: 300 } }); } catch (e) {
+    const { user, system } = process.cpuUsage(started), ms = (user + system) / 1000;
+    if (!(e instanceof LoadError) || ms > 10000) throw new Error(`${e.message} after ${ms} ms`);
+    return;
+  }
+  throw new Error('there should have been an error');
 });
 
 suite.test('interpreters that are not recognised', () => {

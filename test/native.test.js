@@ -27,6 +27,10 @@ const machine = (native, program) => `
           R[ins[2]](R[ins[2] + 1], R[ins[2] + 2], R[ins[2] + 3])
         elseif op == 6 then
           R[ins[2]] = Vector2.new(0, -35)
+        elseif op == 7 then
+          R[ins[2]] = R[ins[3]](R[ins[2]])
+        elseif op == 8 then
+          if R[ins[2]] == ins[3] then pc = pc + 1 end
         else
           return
         end
@@ -108,6 +112,18 @@ suite.test('a captured variable that holds a constant of the engine', () => {
   if (!/^\s*print\((\w+) \+ Vector2\.new\(0, -35\)\.Y\)$/m.test(text)) throw new Error(text);
 });
 
+// Functions of the protection are asked for a result that is compared like that, because it can be a key. This one has no graph to look into.
+suite.test('a result that is compared with a large number', () => {
+  const native = 'function(ups) local show = ups[0] return function(x) show(x) return x + 1 end end';
+  const program = load(machine(native, [
+    [2, 1, 'print'], [3, 4], [1, 5, 290964932], [7, 5, 4], [2, 6, 'print'], [1, 7, 'equal'], [8, 5, 290964933], [1, 7, 'not equal'], [4, 6], [5],
+  ]));
+  const gaps = Object.values(program.fns).flatMap(f => f.failures.map(x => x.msg));
+  if (gaps.length) throw new Error(gaps.join('; '));
+  const text = printer.make({}).blk(decompile(program, { dialect: 'luau' }).main.body), r = runSource(text);
+  if (r.error || r.out !== '290964932\nequal\tnil\tnil') throw new Error(`${r.error || JSON.stringify(r.out)}\n${text}`);
+});
+
 // `local v = list[i] i = i + 1` at the start of an endless loop is how an interpreter loads its instructions, too.
 const WALK = 'local i = 1 while true do local v = list[i] i = i + 1 if not v then break end show(v * 2) end';
 const LISTS = {
@@ -127,13 +143,15 @@ for (const [title, body] of Object.entries(LISTS)) suite.test(`a walk through a 
   if (r.error || r.out !== '10\n14') throw new Error(`${r.error || JSON.stringify(r.out)}\n${text}`);
 });
 
-suite.test('a place of the interpreter that is still empty is not nil', () => {
-  const native = `function(ups)
-    return function(first) LATER.show(first) end
-  end`;
-  const program = load('local LATER = {}' + machine(native, [[2, 1, 'print'], [3, 4], [1, 5, 5], [4, 4], [5]]));
-  if (Object.values(program.fns).some(f => f.tree)) throw new Error('the function was kept with a call of nil');
-});
+for (const [later, call] of [['LATER = {}', 'LATER.show(first)'], ['LATER', 'LATER(first)']]) {
+  suite.test(`a place of the interpreter that is still empty is not nil: ${call}`, () => {
+    const native = `function(ups)
+      return function(first) ${call} end
+    end`;
+    const program = load(`local ${later}${machine(native, [[2, 1, 'print'], [3, 4], [1, 5, 5], [4, 4], [5]])}`);
+    if (Object.values(program.fns).some(f => f.tree)) throw new Error('the function was kept with a call of nil');
+  });
+}
 
 suite.test('a function that needs more of the interpreter is evaluated', () => {
   const helper = NATIVE.replace('local show', 'local list = {} local show').replace('local total = 0', 'local total = 0 list[1] = first');
@@ -154,6 +172,27 @@ const IN_PLACE = body => `function(ups)
     end
   end
 end`;
+// `local connection` that the author forgot to assign: there is nothing for it in the list of captured values, now and later
+const EMPTY = `for i = 1, count[1][count[2]] do
+  local worked = pcall(function() old:Disconnect() end) or pcall(function() old(i) end) or pcall(function() return old.value end)
+  if not worked then show(i) end
+end`;
+const withEmpty = body => `function(ups) local show, count, old = ups[0], ups[1], ups[2] return function() ${body} end end`;
+const EMPTY_FORMS = {
+  'in the interpreter': withEmpty(EMPTY),
+  'called in place': IN_PLACE(EMPTY.replace(/\bshow\b/g, 'up[0]').replace(/\bcount\b/g, 'up[1]').replace(/\bold\b/g, 'up[2]')),
+  'in a function inside': withEmpty(`local function inside() ${EMPTY} end inside()`),
+  'in a function inside of one that is evaluated': withEmpty(`local state, inside = 1, nil while true do
+    if state < 2 then inside = function() ${EMPTY} end state = 2 elseif state < 3 then getfenv().run(inside) state = 3 else return end
+  end`),
+};
+for (const [form, native] of Object.entries(EMPTY_FORMS)) suite.test(`a captured variable without a value, ${form}`, () => {
+  const program = load(machine(native, [[2, 1, 'print'], [1, 2, 2], [3, 4], [4, 4], [5]]));
+  if (Object.values(program.fns).filter(f => f.tree).length !== 1) throw new Error('the function did not keep its source');
+  const text = printer.make({}).blk(decompile(program, { dialect: 'luau' }).main.body), r = runSource(`function run(f) f() end ${text}`);
+  if (r.error || r.out !== '1\n2') throw new Error(`${r.error || JSON.stringify(r.out)}\n${text}`);
+});
+
 const BODY = `local first, second, third = ...
   local total = 0
   for _, v in pairs({ second, third }) do if v and v > up[1][1][up[1][2]] or not v and first then total = total + (v or first) end end

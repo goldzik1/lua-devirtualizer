@@ -3,6 +3,7 @@
  * Small programs that together use every feature of the language. They print what they compute, so that two versions can be compared.
  * Two rules keep the output comparable: messages are printed without their position ("name:12: "), which an interpreter cannot preserve,
  * and nothing depends on things Lua leaves open (order of assignments in one statement, order of pairs() over hash keys).
+ * LPH_NO_VIRTUALIZE is a macro of the protection: it goes away before the source itself is run.
  *
  *   { name, source, hosts, styles }    hosts: where the program is valid, default everywhere
  *                                       styles: which virtual machines have instructions for it, default all
@@ -12,6 +13,7 @@ const WITH_GOTO = ['luajit', 'lua54', 'fivem'];
 const WITH_FENV = ['luau', 'lua51', 'luajit'];
 const INTEGERS = ['lua54', 'fivem'];
 const WITH_BIT_OPERATORS = ['v14', 'v15']; // the older ones run the byte code of Lua 5.1
+const WITH_NATIVES = ['v14', 'v15'];
 const YIELD_ACROSS_PCALL = ['luau', 'luajit', 'lua54', 'fivem'];
 
 const programs = [];
@@ -986,6 +988,20 @@ print(fs[1](), fs[1](), fs[2](), fs[3]())
 while true do repeat if n > 6 then goto out end n = n + 1 until n % 2 == 0 n = n + 1 end
 ::out:: print(n)
 `, WITH_GOTO);
+
+add('outside-of-the-machine', String.raw`
+local list = {LPH_NO_VIRTUALIZE(function(a, b) return a * b, a + b end), 5}
+print(list[1](3, 4), list[2])
+local sum = LPH_NO_VIRTUALIZE(function(...)
+  local n = 0
+  for _, v in ipairs({...}) do n = n + v end
+  return n
+end)
+local function maker() return LPH_NO_VIRTUALIZE(function(x) return x .. "!" end) end
+print(sum(1, 2, 3), maker()("hey"), select("#", LPH_NO_VIRTUALIZE(function() end)))
+local text = LPH_NO_VIRTUALIZE(function(first, ...) return first, select("#", ...) end)("a", nil, nil)
+print(text)
+`, ALL, WITH_NATIVES);
 
 add('integer-overflow', String.raw`
 local max, min = math.maxinteger, math.mininteger

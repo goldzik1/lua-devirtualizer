@@ -210,7 +210,7 @@ function deserialiser(loader, { host, f, format, fields, slots }) {
 
 // ---- interpreter ---------------------------------------------------------------------------------------------------------------------------------
 
-function interpreter({ f, fields, slots, machine, set, rng }) {
+function interpreter({ f, fields, slots, machine, set, rng, kept }) {
   const tables = f.instructions === 'tables', onLuau = machine.host.dialect === 'luau';
   const columns = [...Array(COLUMNS).keys()];
   const arrays = columns.flatMap(j => [[`$ints${j + 1}`, fields.arrays[2 * j]], [`$consts${j + 1}`, fields.arrays[2 * j + 1]]]);
@@ -236,6 +236,7 @@ function interpreter({ f, fields, slots, machine, set, rng }) {
     until false`;
   const failed = tables ? '$pc - 1' : '$pc';
   return `function($proto, $ups)
+    ${kept ? `local $native = $proto[${fields.native}]\nif $native then return $native($ups) end` : ''}
     local ${own.map(x => x[0]).join(', ')} = ${own.map(x => `$proto[${x[1]}]`).join(', ')}
     local $vm
     $vm = function(...)
@@ -287,7 +288,7 @@ function build({ program, host, features: f, stream, names, compileText }) {
   const [cellTable, cellIndex, cellValue] = shuffle([1, 2, 3], rng);
   const fieldNumbers = draw(12, 16);
   const [nregs, nparams, captures, lines, code, ops, ...arrays] = fieldNumbers;
-  const fields = { nregs, nparams, captures, lines, code, ops, arrays, captureIndex: rng.range(2, 6) };
+  const fields = { nregs, nparams, captures, lines, code, ops, arrays, captureIndex: rng.range(2, 6), native: 17 };
   const order = draw(7, 7), slots = { op: order[0], int: order.slice(1, 4), constant: order.slice(4) };
 
   const machine = {
@@ -342,9 +343,11 @@ function build({ program, host, features: f, stream, names, compileText }) {
   L.helpers(loader, { host, unpack: f.unpack, rng });
   L.readers(loader, { host, kind: f.reader, xor: format.xor });
   deserialiser(loader, { host, f, format, fields, slots });
-  loader.define('maker', interpreter({ f, fields, slots, machine, set, rng }));
+  const kept = program.protos.filter(p => p.native), numberOf = p => [...functions.keys()].indexOf(p) + 1;
+  for (const p of kept) loader.run(`$functions[${numberOf(p)}][${fields.native}] = function($ups) return ${names.hide(p.native)} end`);
+  loader.define('maker', interpreter({ f, fields, slots, machine, set, rng, kept: kept.length > 0 }));
   if (boot) {
-    const number = [...functions.keys()].indexOf(program.main) + 1, text = names.hide(JSON.stringify(boot.text));
+    const number = numberOf(program.main), text = names.hide(JSON.stringify(boot.text));
     loader.define('pick', 'function($n) return $functions[$n] end');
     loader.run(`$main = $maker($main, false)($pick, ${text}, ${boot.keyFor(number)}, $byte, $type)`);
   }

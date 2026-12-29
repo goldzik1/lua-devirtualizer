@@ -9,6 +9,7 @@ const { numberText, syntaxOf } = require('../lib/lang/literals');
 const { randomProgram } = require('./names/random');
 const { randomTree, generator } = require('./printer/trees');
 const { shape } = require('./printer/shape');
+const { Runtime } = require('../lib/rt/runtime');
 const { Suite } = require('./harness');
 
 const suite = new Suite('printer');
@@ -53,7 +54,29 @@ for (let seed = 1; seed <= 60; seed++) {
   roundTrip(`random program ${seed}`, parse(randomProgram(seed, { size: 40, luau })), { dialect, width: WIDTHS[seed % 4] });
 }
 
+// ---- everything on one line ----
+for (let seed = 1; seed <= 140; seed++) {
+  const dialect = DIALECTS[seed % DIALECTS.length], options = { dialect, oneLine: true }, ast = randomTree(seed, { dialect });
+  roundTrip(`random tree ${seed} on one line (${dialect})`, ast, options);
+  suite.check(`lines of tree ${seed}`, !/[\r\n]/.test(print(ast, options)), print(ast, options).slice(0, 300));
+}
+{
+  const ast = parse('local text = [[\n--[=[ one\n  two\n  three\n  four ]=]\n]] f() -- text\n;(g or h)(1, - -g, 5 .. "")');
+  ast.main.body.splice(1, 0, { t: 'comment', s: 'gone' });
+  const text = print(ast, { dialect: 'luau', oneLine: true });
+  suite.check('one line', text === String.raw`local text = "--[=[ one\n  two\n  three\n  four ]=]\n" f ( ) ; ( g or h ) ( 1 , - ( - g ) , 5 .. "" )`, text);
+}
+
 // ---- numbers ----
+{
+  // integers of 64 bits, of which v is only the nearest double
+  const end = 2n ** 63n, integers = [end - 1n, end - 2n, -end, 1n - end, 511n - end, 1025n - end, 2n ** 53n + 1n, -1n - 2n ** 53n, 10n ** 18n + 1n];
+  for (const bits of [false, true]) {
+    const texts = integers.map(n => numberText({ t: 'num', v: Number(n), ...(n === -end ? {} : { i64: String(n) }) }, syntaxOf('lua54'), bits).text);
+    const got = new Runtime('lua54').load(`return ${texts.join()}`)(), isRight = (v, n) => typeof v !== 'object' && BigInt(v) === n;
+    suite.check(`integers of 64 bits${bits ? ' as masks' : ''}`, got.every((v, i) => isRight(v, integers[i])), texts.join(' '));
+  }
+}
 {
   const next = generator(77), bits = new DataView(new ArrayBuffer(8));
   const samples = [0, 1, -1, 0.1, 1 / 3, 2 / 3, -1 / 3, 255, 256, 65535, 1e5, 1e15, 1e21, 1e100, 2 ** 53, 2 ** 63, 2 ** 64, 5e-324, 1.7976931348623157e308,
@@ -90,6 +113,18 @@ for (const [text, luau, lua54 = luau] of [
   suite.check(`number ${text} in 5.4`, literal(text, 'lua54') === lua54, literal(text, 'lua54'));
 }
 
+// ---- const ----
+{
+  const source = 'const a: number, b = 1, f()\nconst function g()\n\treturn a\nend\nlocal c = g()\n', { main } = parse(source, { dialect: 'luau' });
+  const printed = dialect => print({ main }, { dialect }).replace(/\n+/g, '\n');
+  suite.check('const in Luau', printed('luau') === source, printed('luau'));
+  suite.check('const elsewhere', printed('lua54').startsWith('local a <const>: number, b <const> = 1, f()\nlocal function g()'), printed('lua54'));
+  suite.check('const without attributes', printed('lua51').startsWith('local a: number, b = 1, f()'), printed('lua51'));
+  let message = '';
+  try { parse('const a, b', { dialect: 'luau' }); } catch (e) { message = e.message; }
+  suite.check('const without a value', message.includes('a const variable needs a value'), message);
+}
+
 // ---- strings ----
 {
   const next = generator(5), pieces = ['\0', '\n', '\r', '\t', '"', "'", '\\', '`', '{', ']]', '[[', '1', 'x', ' ', '\x7f', '\x80', '\xff', '\xc3\xa9', '\xe2\x80\x8b', '\xf0\x9f\x94\xa5',
@@ -117,6 +152,15 @@ for (const [value, text] of [
   ['\xff\xfe', '"\\255\\254"'],
   ['<font color="rgb(255, 0, 0)">x</font>', '\'<font color="rgb(255, 0, 0)">x</font>\''],
 ]) suite.check(`string ${JSON.stringify(value)}`, qstr(value) === text, qstr(value));
+for (const [value, text] of [
+  ['print(1)', '"print(1)"'],
+  ['local a = 1\nprint(a)\n', '[[\nlocal a = 1\nprint(a)\n]]'],
+  ['\nlocal a = [[x]]\nprint(a)\n', '[=[\n\nlocal a = [[x]]\nprint(a)\n]=]'],
+  ['print(1)\r\n', '"print(1)\\r\\n"'],
+]) {
+  const printed = print({ main: { body: [{ t: 'return', r: [{ t: 'str', v: value, isScript: true }] }] } }, { dialect: 'luau' }).trim();
+  suite.check(`script ${JSON.stringify(value)}`, printed === `return ${text}` && parse(printed).main.body[0].r[0].v === value, printed);
+}
 
 // ---- layout ----
 // Each case is printed at 60 columns and must come back as it is

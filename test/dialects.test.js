@@ -16,6 +16,9 @@ check('goto e ::e::', 'luajit lua52 lua53 lua54 cfx');
 check('return a // b', 'luau lua53 lua54 cfx');
 check('return a & b, a << 1', 'lua53 lua54 cfx');
 check('return if a then b else c', 'luau');
+check('const a, b = 1, 2', 'luau');
+check('const function f() end', 'luau');
+check('const = 1; const.x = const; const(const)', DIALECTS.join(' ')); // only a name where nothing is declared
 check('return 10LL', 'luajit');
 check('local function f() return function() x += 1 end end', 'luau cfx');
 

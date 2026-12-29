@@ -339,6 +339,7 @@ function stage(names, host, text) {
   const packed = lzText(text);
   const bytes = '$char($floor($v / 16777216), $floor($v / 65536) % 256, $floor($v / 256) % 256, $v % 256)';
   return `
+return (function()
 local $byte, $char, $gsub, $sub, $floor, $concat, $load = string.byte, string.char, string.gsub, string.sub, math.floor, table.concat, ${host.load}
 local $data = $gsub($gsub(${names.hide(quote(ascii85Text(packed)))}, "z", "!!!!!"), ".....", function($group)
   local $a, $b, $c, $d, $e = $byte($group, 1, 5)
@@ -370,7 +371,8 @@ while $pos <= $size do
     $control = $floor($control / 2)
   end
 end
-return $load($concat($out))(...)`;
+return $load($concat($out))
+end)()(...)`;
 }
 
 module.exports = { Loader, STORAGE, hexDecoder, ascii85Decoder, helpers, readers, standardBuiltins, stage };
